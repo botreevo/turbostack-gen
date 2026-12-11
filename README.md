@@ -1,0 +1,52 @@
+# turbostack-gen
+
+A native C player for [turbostack's wac port](https://github.com/voltrevo/turbostack/tree/wac) (`ts.c`), and a loop
+that uses it to label training positions with deeper search than the network was trained on (`run.sh`).
+
+The port plays in wac at about 170 ms a move. This plays the same games about 50 times faster on one core. On seeds
+1–200 it plays every game exactly as the port does: v10 with one piece of lookahead, and the spatial CNN of
+[voltrevo/turbostack#4](https://github.com/voltrevo/turbostack/pull/4).
+
+```sh
+./check.sh                                                   # build, and check seeds 1-3 against the port
+./ts play weights/v10.weights 1 200                          # v10, one piece ahead: seed score positions lines tetrises
+./ts play weights/v10.weights 1 200 spatial=spatial.weights  # with #4's correction
+./ts play weights/v10.weights 1 200 deep=2                   # two pieces ahead (deepLook 3:2)
+TS=./ts WEIGHTS=weights/v10.weights DATA=out ./run.sh        # generate forever into out/
+```
+
+`weights/v10.weights` is `models/self-taught-dual.weights` from the port's `wac` branch at `d6365e9`.
+
+## How it's fast
+
+The game and search are a straight translation. The networks are where the time goes, and the vector code
+(the default) restructures them: the first convolution reads from tables, because its input is all 0s and 1s, and
+the rest are broadcast-and-multiply-add over contiguous output channels, with accumulators blocked to fit the CPU's
+registers. It's written with GCC's portable vector types, so it builds for AVX-512 or AVX2. It sums in a different
+order from the port, and `exact` keeps the port's order. On seeds 1–200 the two play identical games.
+
+## The data
+
+`run.sh` plays v10 games on fresh seeds (from 1,000,000) and labels every position on each game's path, i.e. every
+board v10 chose apart from the last. One file per game, `games/<seed / 1000>/<seed>.bin`: packed little-endian
+records of 76 bytes, one per position.
+
+| Field | Type | |
+|---|---|---|
+| seed, move | u32, u32 | the game, and which move made this board (1 = the first) |
+| rows | 20 × u16 | row 0 at the top; column j is bit 9 − j |
+| lines cleared, score | i32, i32 | so far; a game is 130 lines |
+| v0, v1 | f32, f32 | v10's two outputs: points still to come, greedy and with lookahead |
+| t2 | f32 | points still to come under one-piece lookahead, exact over the next two pieces: `lookTargets(b, 3)`, head 1's training target |
+| t3 | f32 | the same under two-piece lookahead (3:2), exact over three pieces; NaN unless sampled (`T3_FRACTION`) |
+| ret | f32 | what v10 actually went on to score from here in this game |
+
+```python
+import numpy as np
+record = np.dtype([("seed", "<u4"), ("move", "<u4"), ("rows", "<u2", 20), ("lines", "<i4"), ("score", "<i4"),
+                   ("v0", "<f4"), ("v1", "<f4"), ("t2", "<f4"), ("t3", "<f4"), ("ret", "<f4")])
+positions = np.fromfile("games/1000/1000000.bin", record)
+```
+
+`ts label` prints one board's t2 and t3. On three boards they agree with the port's `lookTargets` and `deepLook`
+to the last printed digit.

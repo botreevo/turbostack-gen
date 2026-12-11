@@ -1,0 +1,782 @@
+// Native turbostack player and training-data generator: the rules, value network and one-piece search of turbostack's
+// wac port (github.com/voltrevo/turbostack, branch `wac`), in C, for bulk games.
+//
+//   ts play  <dual.weights> <from> <to> [opts]   one line a game: seed score positions lines tetrises
+//     look=K        root candidates searched one piece deeper (default 3; 0 plays greedily by head 0)
+//     margin=M      only candidates within M points of the best are searched (voltrevo/turbostack#2)
+//     spatial=F     the residual CNN correction from voltrevo/turbostack#4
+//     deep=K2       two pieces ahead (`deepLook` 3:K2)
+//     exact         the networks summed in the wac port's order, rather than the faster vector code
+//   ts gen   <dual.weights> <seed> <out> <t3 fraction> <look>   one game, every position labelled (README.md)
+//   ts label <dual.weights> <200-char board> <lines cleared> <score>   one board's two- and three-piece targets
+//
+// The fast (default) and exact arithmetic sum in different orders. On seeds 1-200 both play every game exactly as
+// the wac port does (docs/runs/one-piece-1-200.txt there).
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+// ---------------- board ----------------
+static const int GRIDS[28] = {
+  0x00F0, 0x2222, 0x00F0, 0x2222, 0x0660, 0x0660, 0x0660, 0x0660, 0x0E20, 0x44C0, 0x8E00, 0x6440,
+  0x0E80, 0xC440, 0x2E00, 0x4460, 0x06C0, 0x4620, 0x06C0, 0x4620, 0x0C60, 0x2640, 0x0C60, 0x2640,
+  0x0E40, 0x4C40, 0x4E00, 0x4640,
+};
+static int CELLS[28 * 8];
+static int FIRST[28];
+static const int LINE_SCORES[5] = {0, 40, 100, 300, 1200};
+
+static void initTables(void) {
+  for (int s = 0; s < 28; s++) {
+    int g = GRIDS[s], n = 0;
+    for (int k = 0; k < 16; k++)
+      if (g & (1 << (15 - k))) { CELLS[s * 8 + 2 * n] = k / 4; CELLS[s * 8 + 2 * n + 1] = k % 4; n++; }
+    int base = (s / 4) * 4;
+    FIRST[s] = s - base;
+    for (int r = 0; r < 4; r++) if (GRIDS[base + r] == g) { FIRST[s] = r; break; }
+  }
+}
+
+typedef struct {
+  uint32_t cols[10];
+  uint16_t rows[20];
+  int linesCleared, linesMax, finished, score, tetrises;
+} Board;
+
+static int bitLength(uint32_t v) { return v ? 32 - __builtin_clz(v) : 0; }
+static int getCell(const Board *b, int i, int j) { return (b->rows[i] >> (9 - j)) & 1; }
+static void flip(Board *b, int i, int j) { b->rows[i] ^= 1 << (9 - j); b->cols[j] ^= 1u << (19 - i); }
+static int linesRemaining(const Board *b) { int r = b->linesMax - b->linesCleared; return r > 0 ? r : 0; }
+static int maxHeight(const Board *b) { int h = 0; for (int j = 0; j < 10; j++) { int x = bitLength(b->cols[j]); if (x > h) h = x; } return h; }
+
+static int solid(const Board *b, int i, int j) {
+  if (j < 0 || j >= 10 || i >= 20) return 1;
+  if (i < 0) return 0;
+  return getCell(b, i, j);
+}
+static int overlapsAt(const Board *b, int slot, int row, int col) {
+  for (int c = 0; c < 4; c++) if (solid(b, row + CELLS[slot * 8 + 2 * c], col + CELLS[slot * 8 + 2 * c + 1])) return 1;
+  return 0;
+}
+static int clearAboveAt(int slot, int row, int col, const int *h) {
+  for (int c = 0; c < 4; c++) {
+    int i = row + CELLS[slot * 8 + 2 * c];
+    if (i < 0) continue;
+    if (i > 20) return 0;
+    if (20 - i <= h[col + CELLS[slot * 8 + 2 * c + 1]]) return 0;
+  }
+  return 1;
+}
+static int canFitAt(const Board *b, int piece, int slot, int row, int col, const int *h) {
+  if (overlapsAt(b, slot, row, col)) return 0;
+  if (clearAboveAt(slot, row, col, h)) return 1;
+  int idx = FIRST[slot];
+  int cw = piece * 4 + (idx + 1) % 4, ccw = piece * 4 + (idx + 3) % 4;
+  if (!overlapsAt(b, cw, row, col) && clearAboveAt(cw, row, col, h)) return 1;
+  if (!overlapsAt(b, ccw, row, col) && clearAboveAt(ccw, row, col, h)) return 1;
+  if (!overlapsAt(b, slot, row, col - 1) && clearAboveAt(slot, row, col - 1, h)) return 1;
+  if (!overlapsAt(b, slot, row, col + 1) && clearAboveAt(slot, row, col + 1, h)) return 1;
+  return 0;
+}
+
+static void removeRow(Board *b, int i) {
+  for (int r = i; r >= 1; r--) b->rows[r] = b->rows[r - 1];
+  b->rows[0] = 0;
+  uint32_t keep = (1u << (19 - i)) - 1;
+  for (int j = 0; j < 10; j++) { uint32_t v = b->cols[j]; b->cols[j] = (~keep & (v >> 1)) | (keep & v); }
+}
+static void clearLines(Board *b) {
+  int n = 0;
+  for (int i = 0; i < 20; i++) if (b->rows[i] == 0x3FF) { removeRow(b, i); n++; }
+  b->score += LINE_SCORES[n];
+  if (n == 4) b->tetrises++;
+  b->linesCleared += n;
+  if (b->linesCleared >= b->linesMax) b->finished = 1;
+}
+static Board after(const Board *src, int grid, int row, int col) {
+  Board b = *src;
+  for (int k = 0; k < 16; k++) {
+    if (!(grid & (1 << (15 - k)))) continue;
+    int i = row + k / 4;
+    if (i < 0) continue;
+    flip(&b, i, col + k % 4);
+  }
+  clearLines(&b);
+  for (int j = 0; j < 10; j++) if (20 - bitLength(b.cols[j]) < 5) b.finished = 1;
+  return b;
+}
+
+#define MAXC 128
+// Every board `piece` makes from `b`, in the original's order. Returns the count.
+static int choices(const Board *b, int piece, Board *out) {
+  int rest[2 * 200], nr = 0, h[10];
+  for (int j = 0; j < 10; j++) {
+    uint32_t v = b->cols[j];
+    int hh = bitLength(v);
+    h[j] = hh;
+    if (hh != 20) { rest[nr++] = 19 - hh; rest[nr++] = j; }
+    if (v == (1u << hh) - 1) continue;
+    for (int i = 21 - hh; i < 20; i++) {
+      int empty = (v & (1u << (19 - i))) == 0;
+      int floor = i == 19 || (v & (1u << (18 - i))) != 0;
+      if (empty && floor) { rest[nr++] = i; rest[nr++] = j; }
+    }
+  }
+  int64_t keys[MAXC];
+  int pg[MAXC], pr[MAXC], pc[MAXC], n = 0;
+  for (int r = 0; r < 4; r++) {
+    int slot = piece * 4 + r, grid = GRIDS[slot];
+    for (int c = 0; c < 4; c++) {
+      int ci = CELLS[slot * 8 + 2 * c], cj = CELLS[slot * 8 + 2 * c + 1];
+      for (int p = 0; p < nr; p += 2) {
+        int row = rest[p] - ci, col = rest[p + 1] - cj;
+        if (!canFitAt(b, piece, slot, row, col, h)) continue;
+        int64_t key = ((int64_t)piece * 65536 + grid) * 200 + (10 * row + col);
+        int at = -1;
+        for (int q = 0; q < n; q++) if (keys[q] == key) at = q;
+        if (at >= 0) { pg[at] = grid; pr[at] = row; pc[at] = col; }
+        else {
+          if (n >= MAXC) { fprintf(stderr, "too many placements\n"); exit(2); }
+          keys[n] = key; pg[n] = grid; pr[n] = row; pc[n] = col; n++;
+        }
+      }
+    }
+  }
+  for (int k = 0; k < n; k++) out[k] = after(b, pg[k], pr[k], pc[k]);
+  return n;
+}
+
+// mulberry32
+typedef struct { uint32_t state; } Pieces;
+static double uniform(Pieces *p) {
+  p->state += 0x6D2B79F5u;
+  int32_t a = (int32_t)p->state;
+  int32_t t = (int32_t)((uint32_t)(a ^ (int32_t)((uint32_t)a >> 15)) * (uint32_t)(1 | a));
+  t = (int32_t)((uint32_t)t + (uint32_t)(t ^ (int32_t)((uint32_t)t >> 7)) * (uint32_t)(61 | t)) ^ t;
+  uint32_t v = (uint32_t)(t ^ (int32_t)((uint32_t)t >> 14));
+  return (double)v / 4294967296.0;
+}
+static int nextPiece(Pieces *p) { return (int)floor(uniform(p) * 7.0); }
+
+// ---------------- weights ----------------
+typedef struct { float *data; int n; int shape[8]; int rank; } Var;
+
+static int loadWeights(const char *path, Var *vs, int count) {
+  FILE *f = fopen(path, "rb");
+  if (!f) { fprintf(stderr, "cannot open %s\n", path); return 0; }
+  fseek(f, 0, SEEK_END); long len = ftell(f); fseek(f, 0, SEEK_SET);
+  uint8_t *buf = malloc(len);
+  if (fread(buf, 1, len, f) != (size_t)len) { fclose(f); return 0; }
+  fclose(f);
+  if (memcmp(buf, "WTCK", 4)) { fprintf(stderr, "%s: not a checkpoint\n", path); return 0; }
+  uint32_t c; memcpy(&c, buf + 8, 4);
+  if ((int)c != count) { fprintf(stderr, "%s: %u variables, expected %d\n", path, c, count); return 0; }
+  long at = 12;
+  for (int k = 0; k < count; k++) {
+    uint32_t nl; memcpy(&nl, buf + at, 4); at += 4 + nl;
+    uint32_t rank; memcpy(&rank, buf + at, 4); at += 4;
+    int n = 1;
+    vs[k].rank = rank;
+    for (uint32_t d = 0; d < rank; d++) { uint32_t s; memcpy(&s, buf + at, 4); at += 4; vs[k].shape[d] = s; n *= s; }
+    vs[k].n = n;
+    vs[k].data = malloc(4 * n);
+    memcpy(vs[k].data, buf + at, 4 * n);
+    at += 4 * n;
+  }
+  free(buf);
+  if (at != len) { fprintf(stderr, "%s: trailing bytes\n", path); return 0; }
+  return 1;
+}
+
+// ---------------- value network (dual) ----------------
+static Var V[12];
+static float lrelu(float x) { return x > 0 ? x : 0.01f * x; }
+
+// Both heads of the network's value for `b`, in points (score not included); zero when finished.
+static void valueNet(const Board *b, float out[2]) {
+  if (b->finished) { out[0] = out[1] = 0; return; }
+  float in[21][12];
+  for (int i = 0; i < 20; i++) {
+    in[i][0] = in[i][11] = 1;
+    for (int j = 0; j < 10; j++) in[i][j + 1] = getCell(b, i, j);
+  }
+  for (int j = 0; j < 12; j++) in[20][j] = 1;
+  // conv 4x3 valid, 16 channels -> [18][10][16]
+  static __thread float a[18][10][16];
+  const float *k0 = V[0].data, *b0 = V[1].data;
+  for (int y = 0; y < 18; y++)
+    for (int x = 0; x < 10; x++) {
+      float acc[16];
+      for (int c = 0; c < 16; c++) acc[c] = 0;
+      for (int dy = 0; dy < 4; dy++)
+        for (int dx = 0; dx < 3; dx++) {
+          float v = in[y + dy][x + dx];
+          if (v == 0) continue;
+          const float *w = k0 + (dy * 3 + dx) * 16;
+          for (int c = 0; c < 16; c++) acc[c] += w[c];
+        }
+      for (int c = 0; c < 16; c++) a[y][x][c] = lrelu(acc[c] + b0[c]);
+    }
+  float joined[595];
+  // rows: kernel [1,10,16,24]
+  const float *k2 = V[2].data, *b2 = V[3].data;
+  for (int y = 0; y < 18; y++) {
+    float acc[24];
+    for (int o = 0; o < 24; o++) acc[o] = 0;
+    for (int x = 0; x < 10; x++)
+      for (int c = 0; c < 16; c++) {
+        float v = a[y][x][c];
+        const float *w = k2 + (x * 16 + c) * 24;
+        for (int o = 0; o < 24; o++) acc[o] += v * w[o];
+      }
+    for (int o = 0; o < 24; o++) joined[y * 24 + o] = lrelu(acc[o] + b2[o]);
+  }
+  // cols: kernel [18,1,16,16]
+  const float *k4 = V[4].data, *b4 = V[5].data;
+  for (int x = 0; x < 10; x++) {
+    float acc[16];
+    for (int o = 0; o < 16; o++) acc[o] = 0;
+    for (int y = 0; y < 18; y++)
+      for (int c = 0; c < 16; c++) {
+        float v = a[y][x][c];
+        const float *w = k4 + (y * 16 + c) * 16;
+        for (int o = 0; o < 16; o++) acc[o] += v * w[o];
+      }
+    for (int o = 0; o < 16; o++) joined[432 + x * 16 + o] = lrelu(acc[o] + b4[o]);
+  }
+  int l = linesRemaining(b);
+  joined[592] = (float)l / 130.0f;
+  joined[593] = (float)(l < 10 ? l : 10) / 10.0f;
+  joined[594] = l <= 4 ? 1.0f : 0.0f;
+  float h1[64], h2[64];
+  const float *k6 = V[6].data, *b6 = V[7].data;
+  for (int o = 0; o < 64; o++) h1[o] = 0;
+  for (int i = 0; i < 595; i++) { float v = joined[i]; const float *w = k6 + i * 64; for (int o = 0; o < 64; o++) h1[o] += v * w[o]; }
+  for (int o = 0; o < 64; o++) h1[o] = lrelu(h1[o] + b6[o]);
+  const float *k8 = V[8].data, *b8 = V[9].data;
+  for (int o = 0; o < 64; o++) h2[o] = 0;
+  for (int i = 0; i < 64; i++) { float v = h1[i]; const float *w = k8 + i * 64; for (int o = 0; o < 64; o++) h2[o] += v * w[o]; }
+  for (int o = 0; o < 64; o++) h2[o] = lrelu(h2[o] + b8[o]) + h1[o];
+  const float *k10 = V[10].data, *b10 = V[11].data;
+  for (int hd = 0; hd < 2; hd++) {
+    float s = 0;
+    for (int i = 0; i < 64; i++) s += h2[i] * k10[i * 2 + hd];
+    s += b10[hd];
+    out[hd] = (float)((double)s * 1000.0);
+  }
+}
+
+
+// Fast versions of both networks in GCC's portable vector extension, VW floats a vector: 16 (AVX-512) where the
+// compiler targets it, otherwise 8 (AVX2). Accumulators are blocked so they fit the target's registers. They sum in a
+// different order from the plain versions, so a rare near-tie can go the other way.
+#ifdef __AVX512F__
+#define VW 16
+#define XB 10   // output pixels accumulated at once
+#define RP 4    // partial sums in the long reductions
+#else
+#define VW 8
+#define XB 5
+#define RP 2
+#endif
+typedef float vec __attribute__((vector_size(VW * 4)));
+typedef int ivec __attribute__((vector_size(VW * 4)));
+static inline vec ld(const float *p) { vec v; memcpy(&v, p, sizeof v); return v; }
+static inline void st(float *p, vec v) { memcpy(p, &v, sizeof v); }
+static inline vec splat(float x) { return (vec){0} + x; }
+static inline vec vmax(vec a, vec b) { ivec m = a > b; return (vec)(((ivec)a & m) | ((ivec)b & ~m)); }
+static inline vec vlrelu(vec x) { return vmax(x, x * 0.01f); }
+#define NV16 (16 / VW)
+
+static float T1[4][8][16];   // conv1: per kernel row, the contribution of each 3-cell pattern
+static float W2p[160 * 32], B3p[32];  // rows kernel and bias padded to 32 outputs
+static int fastReady = 0;
+static void initFast(void) {
+  for (int dy = 0; dy < 4; dy++)
+    for (int pat = 0; pat < 8; pat++)
+      for (int c = 0; c < 16; c++) {
+        float s = 0;
+        for (int dx = 0; dx < 3; dx++) if (pat & (4 >> dx)) s += V[0].data[(dy * 3 + dx) * 16 + c];
+        T1[dy][pat][c] = s;
+      }
+  for (int i = 0; i < 160; i++) for (int o = 0; o < 32; o++) W2p[i * 32 + o] = o < 24 ? V[2].data[i * 24 + o] : 0;
+  for (int o = 0; o < 32; o++) B3p[o] = o < 24 ? V[3].data[o] : 0;
+  fastReady = 1;
+}
+static void valueNetFast(const Board *b, float out[2]) {
+  if (b->finished) { out[0] = out[1] = 0; return; }
+  if (!fastReady) initFast();
+  int wr[21];  // walled rows, 12 bits: left wall at bit 11, right wall at bit 0; row 20 the floor
+  for (int i = 0; i < 20; i++) wr[i] = 0x801 | (b->rows[i] << 1);
+  wr[20] = 0xFFF;
+  float a[18 * 10 * 16];
+  for (int y = 0; y < 18; y++)
+    for (int x = 0; x < 10; x++)
+      for (int h = 0; h < NV16; h++) {
+        vec acc = ld(V[1].data + h * VW);
+        for (int dy = 0; dy < 4; dy++) acc += ld(T1[dy][(wr[y + dy] >> (9 - x)) & 7] + h * VW);
+        st(a + (y * 10 + x) * 16 + h * VW, vlrelu(acc));
+      }
+  float joined[608];
+  // rows: per board row, 160 inputs to 24 outputs (padded to 32)
+  for (int y = 0; y < 18; y++) {
+    vec acc[RP][32 / VW];
+    for (int r = 0; r < RP; r++) for (int h = 0; h < 32 / VW; h++) acc[r][h] = (vec){0};
+    const float *ay = a + y * 160;
+    for (int i = 0; i < 160; i += RP)
+      for (int r = 0; r < RP; r++) {
+        vec v = splat(ay[i + r]);
+        for (int h = 0; h < 32 / VW; h++) acc[r][h] += v * ld(W2p + (i + r) * 32 + h * VW);
+      }
+    float tmp[32];
+    for (int h = 0; h < 32 / VW; h++) {
+      vec t = ld(B3p + h * VW);
+      for (int r = 0; r < RP; r++) t += acc[r][h];
+      st(tmp + h * VW, vlrelu(t));
+    }
+    memcpy(joined + y * 24, tmp, 24 * 4);
+  }
+  // cols: per column, 18 rows x 16 channels to 16 outputs; XB columns at once
+  for (int x0 = 0; x0 < 10; x0 += XB)
+    for (int h = 0; h < NV16; h++) {
+      vec acc[XB];
+      for (int x = 0; x < XB; x++) acc[x] = (vec){0};
+      for (int y = 0; y < 18; y++)
+        for (int c = 0; c < 16; c++) {
+          vec w = ld(V[4].data + y * 256 + c * 16 + h * VW);
+          for (int x = 0; x < XB; x++) acc[x] += splat(a[(y * 10 + x0 + x) * 16 + c]) * w;
+        }
+      for (int x = 0; x < XB; x++) st(joined + 432 + (x0 + x) * 16 + h * VW, vlrelu(acc[x] + ld(V[5].data + h * VW)));
+    }
+  int l = linesRemaining(b);
+  joined[592] = (float)l / 130.0f;
+  joined[593] = (float)(l < 10 ? l : 10) / 10.0f;
+  joined[594] = l <= 4 ? 1.0f : 0.0f;
+  // dense1: 595 -> 64, two interleaved partial sums
+  vec hh[2][64 / VW];
+  for (int q = 0; q < 64 / VW; q++) { hh[0][q] = (vec){0}; hh[1][q] = (vec){0}; }
+  for (int i = 0; i < 595; i++) {
+    vec v = splat(joined[i]);
+    const float *w = V[6].data + i * 64;
+    for (int q = 0; q < 64 / VW; q++) hh[i & 1][q] += v * ld(w + q * VW);
+  }
+  float h1[64], h2[64];
+  for (int q = 0; q < 64 / VW; q++) st(h1 + q * VW, vlrelu(hh[0][q] + hh[1][q] + ld(V[7].data + q * VW)));
+  vec g[64 / VW];
+  for (int q = 0; q < 64 / VW; q++) g[q] = (vec){0};
+  for (int i = 0; i < 64; i++) {
+    vec v = splat(h1[i]);
+    const float *w = V[8].data + i * 64;
+    for (int q = 0; q < 64 / VW; q++) g[q] += v * ld(w + q * VW);
+  }
+  for (int q = 0; q < 64 / VW; q++) st(h2 + q * VW, vlrelu(g[q] + ld(V[9].data + q * VW)) + ld(h1 + q * VW));
+  for (int hd = 0; hd < 2; hd++) {
+    float s = 0;
+    for (int i = 0; i < 64; i++) s += h2[i] * V[10].data[i * 2 + hd];
+    s += V[11].data[hd];
+    out[hd] = (float)((double)s * 1000.0);
+  }
+}
+static int useFast = 1;
+
+static long valued = 0;
+// finalScoresOf: score + head's value, as f32.
+static float finalScore(const Board *b, int head) {
+  float v[2];
+  if (useFast) valueNetFast(b, v); else valueNet(b, v);
+  valued++;
+  return (float)((double)b->score + (double)v[head]);
+}
+
+static int argmaxf(const float *v, int n) { int best = 0; for (int i = 1; i < n; i++) if (v[i] > v[best]) best = i; return best; }
+
+// ---------------- spatial CNN (PR #4) ----------------
+static Var S[22];
+static int haveSpatial = 0;
+
+static void conv3same(const float *in, int cin, float *out, const Var *k, const Var *bias) {
+  // in [15][10][cin], out [15][10][16], kernel [3][3][cin][16]
+  for (int y = 0; y < 15; y++)
+    for (int x = 0; x < 10; x++) {
+      float acc[16];
+      for (int o = 0; o < 16; o++) acc[o] = bias->data[o];
+      for (int dy = -1; dy <= 1; dy++) {
+        int yy = y + dy; if (yy < 0 || yy >= 15) continue;
+        for (int dx = -1; dx <= 1; dx++) {
+          int xx = x + dx; if (xx < 0 || xx >= 10) continue;
+          const float *src = in + (yy * 10 + xx) * cin;
+          const float *w = k->data + ((dy + 1) * 3 + (dx + 1)) * cin * 16;
+          for (int c = 0; c < cin; c++) { float v = src[c]; for (int o = 0; o < 16; o++) acc[o] += v * w[c * 16 + o]; }
+        }
+      }
+      for (int o = 0; o < 16; o++) out[(y * 10 + x) * 16 + o] = acc[o];
+    }
+}
+static float spatialCorrection(const Board *b) {
+  if (b->finished) return 0;
+  float x[450];
+  int n = linesRemaining(b);
+  for (int i = 0; i < 150; i++) {
+    x[3 * i] = getCell(b, 5 + i / 10, i % 10);
+    x[3 * i + 1] = (float)n / 130.0f;
+    x[3 * i + 2] = (float)(n < 10 ? n : 10) / 10.0f;
+  }
+  static __thread float h[2400], t[2400], u[2400];
+  conv3same(x, 3, h, &S[0], &S[1]);
+  for (int i = 0; i < 2400; i++) h[i] = h[i] > 0 ? h[i] : 0;
+  for (int l = 1; l <= 7; l += 2) {
+    conv3same(h, 16, t, &S[2 * l], &S[2 * l + 1]);
+    for (int i = 0; i < 2400; i++) t[i] = t[i] > 0 ? t[i] : 0;
+    conv3same(t, 16, u, &S[2 * (l + 1)], &S[2 * (l + 1) + 1]);
+    for (int i = 0; i < 2400; i++) { float v = h[i] + u[i]; h[i] = v > 0 ? v : 0; }
+  }
+  float hid[32];
+  for (int o = 0; o < 32; o++) hid[o] = S[19].data[o];
+  for (int i = 0; i < 2400; i++) { float v = h[i]; const float *w = S[18].data + i * 32; for (int o = 0; o < 32; o++) hid[o] += v * w[o]; }
+  float s = S[21].data[0];
+  for (int o = 0; o < 32; o++) s += (hid[o] > 0 ? hid[o] : 0) * S[20].data[o];
+  return 100.0f * s;
+}
+
+
+// Spatial CNN, vector version: input zero-padded to [17][12][cin], XB output pixels of a row accumulated at once.
+static void conv3fast(const float *pin, int cin, float *out, const Var *k, const Var *bias) {
+  for (int y = 0; y < 15; y++)
+    for (int x0 = 0; x0 < 10; x0 += XB)
+      for (int h = 0; h < NV16; h++) {
+        vec acc[XB];
+        vec bv = ld(bias->data + h * VW);
+        for (int x = 0; x < XB; x++) acc[x] = bv;
+        for (int dy = 0; dy < 3; dy++)
+          for (int dx = 0; dx < 3; dx++) {
+            const float *row = pin + ((y + dy) * 12 + dx + x0) * cin;
+            const float *w = k->data + (dy * 3 + dx) * cin * 16 + h * VW;
+            for (int c = 0; c < cin; c++) {
+              vec wv = ld(w + c * 16);
+              for (int x = 0; x < XB; x++) acc[x] += splat(row[x * cin + c]) * wv;
+            }
+          }
+        for (int x = 0; x < XB; x++) st(out + (y * 10 + x0 + x) * 16 + h * VW, acc[x]);
+      }
+}
+static void padInto(float *pin, const float *in, int cin) {
+  memset(pin, 0, sizeof(float) * 17 * 12 * cin);
+  for (int y = 0; y < 15; y++) memcpy(pin + ((y + 1) * 12 + 1) * cin, in + y * 10 * cin, sizeof(float) * 10 * cin);
+}
+static void reluInPlace(float *p, int n) { for (int i = 0; i < n; i += VW) st(p + i, vmax(ld(p + i), (vec){0})); }
+static float spatialCorrectionFast(const Board *b) {
+  if (b->finished) return 0;
+  float x[450];
+  int n = linesRemaining(b);
+  for (int i = 0; i < 150; i++) {
+    x[3 * i] = getCell(b, 5 + i / 10, i % 10);
+    x[3 * i + 1] = (float)n / 130.0f;
+    x[3 * i + 2] = (float)(n < 10 ? n : 10) / 10.0f;
+  }
+  static __thread float pin[17 * 12 * 16], h[2400], t[2400], u[2400];
+  padInto(pin, x, 3);
+  conv3fast(pin, 3, h, &S[0], &S[1]);
+  reluInPlace(h, 2400);
+  for (int l = 1; l <= 7; l += 2) {
+    padInto(pin, h, 16);
+    conv3fast(pin, 16, t, &S[2 * l], &S[2 * l + 1]);
+    reluInPlace(t, 2400);
+    padInto(pin, t, 16);
+    conv3fast(pin, 16, u, &S[2 * (l + 1)], &S[2 * (l + 1) + 1]);
+    for (int i = 0; i < 2400; i += VW) st(h + i, vmax(ld(h + i) + ld(u + i), (vec){0}));
+  }
+  vec acc[RP][32 / VW];
+  for (int r = 0; r < RP; r++) for (int q = 0; q < 32 / VW; q++) acc[r][q] = (vec){0};
+  for (int i = 0; i < 2400; i += RP)
+    for (int r = 0; r < RP; r++) {
+      vec v = splat(h[i + r]);
+      for (int q = 0; q < 32 / VW; q++) acc[r][q] += v * ld(S[18].data + (i + r) * 32 + q * VW);
+    }
+  float hid[32];
+  for (int q = 0; q < 32 / VW; q++) {
+    vec t2 = ld(S[19].data + q * VW);
+    for (int r = 0; r < RP; r++) t2 += acc[r][q];
+    st(hid + q * VW, t2);
+  }
+  float s = S[21].data[0];
+  for (int o = 0; o < 32; o++) s += (hid[o] > 0 ? hid[o] : 0) * S[20].data[o];
+  return 100.0f * s;
+}
+
+// ---------------- search ----------------
+static int look = 3;
+static int margin = -1;
+static int deep = 0;
+static FILE *genOut = NULL;
+static long rootSearched = 0, moves = 0;
+
+// top-k indices of v in stable order
+static int topk(const float *v, int n, int k, int *top) {
+  if (k > n) k = n;
+  char taken[MAXC] = {0};
+  for (int t = 0; t < k; t++) {
+    int best = -1;
+    for (int i = 0; i < n; i++) if (!taken[i] && (best < 0 || v[i] > v[best])) best = i;
+    taken[best] = 1; top[t] = best;
+  }
+  return k;
+}
+
+// One-piece lookahead value of board c (not finished): mean over pieces of best head-1 final score.
+// Optionally records the best reply per piece (for spatial).
+static float onePiece(const Board *c, Board *bestReply, float *bestScore, float *correction) {
+  double total = 0;
+  Board cs[MAXC];
+  for (int p = 0; p < 7; p++) {
+    int n = choices(c, p, cs);
+    double best;
+    if (n == 0) {
+      best = (double)c->score;
+      if (bestReply) { bestReply[p] = *c; bestReply[p].finished = 1; bestScore[p] = (float)c->score; }
+    } else {
+      best = -1.0e30; int bi = 0;
+      for (int j = 0; j < n; j++) {
+        double q = cs[j].finished ? (double)cs[j].score : (double)finalScore(&cs[j], 1);
+        if (q > best) { best = q; bi = j; }
+      }
+      if (bestReply) { bestReply[p] = cs[bi]; bestScore[p] = (float)best; }
+    }
+    total += best;
+  }
+  return (float)(total / 7.0);
+}
+
+// dualLook(choices, k): values of choices; the k best by head 0 valued a piece deeper.
+static void dualLook(Board *cs, int n, int k, float *out) {
+  float v[MAXC];
+  for (int i = 0; i < n; i++) v[i] = finalScore(&cs[i], 0);
+  int top[MAXC];
+  k = topk(v, n, k, top);
+  for (int i = 0; i < n; i++) out[i] = -1.0e30f;
+  for (int t = 0; t < k; t++) {
+    Board *c = &cs[top[t]];
+    out[top[t]] = c->finished ? (float)c->score : onePiece(c, NULL, NULL, NULL);
+  }
+}
+
+// lookTargets([b], look2): mean over pieces of (best dualLook estimate - score).
+static float lookTarget(const Board *b, int k2) {
+  double total = 0;
+  Board cs[MAXC]; float v[MAXC];
+  for (int p = 0; p < 7; p++) {
+    int n = choices(b, p, cs);
+    if (n == 0) continue;
+    dualLook(cs, n, k2, v);
+    total += (double)v[argmaxf(v, n)] - (double)b->score;
+  }
+  return (float)(total / 7.0);
+}
+
+static void writeRecord(const Board *b, float score, float target) {
+  uint32_t buf[23];
+  memcpy(&buf[0], &score, 4); memcpy(&buf[1], &target, 4);
+  buf[2] = b->finished ? 0 : (uint32_t)linesRemaining(b);
+  for (int i = 0; i < 20; i++) buf[3 + i] = b->rows[i];
+  fwrite(buf, 4, 23, genOut);
+}
+
+// Pick a move among cs[0..n).
+static int choose(Board *cs, int n) {
+  float v[MAXC];
+  for (int i = 0; i < n; i++) v[i] = finalScore(&cs[i], 0);
+  if (look == 0) return argmaxf(v, n);
+  int k = look;
+  if (margin >= 0) {
+    float best = v[0];
+    for (int i = 0; i < n; i++) if (v[i] > best) best = v[i];
+    int m = 0;
+    for (int i = 0; i < n; i++) if (best - v[i] <= (float)margin) m++;
+    k = m < k ? m : k;
+    moves++;
+    if (k == 1) return argmaxf(v, n);
+    rootSearched += k;
+  }
+  int top[MAXC];
+  k = topk(v, n, k, top);
+  float out[MAXC];
+  for (int i = 0; i < n; i++) out[i] = -1.0e30f;
+  for (int t = 0; t < k; t++) {
+    Board *c = &cs[top[t]];
+    if (deep) {
+      out[top[t]] = c->finished ? (float)c->score : (float)((double)c->score + (double)lookTarget(c, deep));
+      continue;
+    }
+    if (!haveSpatial && !genOut) {
+      out[top[t]] = c->finished ? (float)c->score : onePiece(c, NULL, NULL, NULL);
+      continue;
+    }
+    // Spatial / gen: the PR's `choose`, one reply per piece, corrected before the mean.
+    Board reply[7]; float sc[7];
+    if (c->finished) {
+      for (int p = 0; p < 7; p++) { reply[p] = *c; sc[p] = (float)c->score; }
+    } else {
+      onePiece(c, reply, sc, NULL);
+    }
+    double sum = 0;
+    for (int p = 0; p < 7; p++) {
+      float d = haveSpatial ? (useFast ? spatialCorrectionFast(&reply[p]) : spatialCorrection(&reply[p])) : 0;
+      sum += (double)sc[p] + (double)d;
+      if (genOut) {
+        float target = sc[p];
+        if (!c->finished) {
+          Board bs[MAXC]; float tv[MAXC];
+          int nb = choices(c, p, bs);
+          if (nb > 0) { dualLook(bs, nb, 2, tv); target = tv[argmaxf(tv, nb)]; }
+        }
+        writeRecord(&reply[p], sc[p], target);
+      }
+    }
+    out[top[t]] = (float)(sum / 7.0);
+  }
+  return argmaxf(out, n);
+}
+
+
+// ---------------- training data (gen) ----------------
+// deepLook(choices, 3, k2) best estimate for one piece's choices.
+static float bestDeep(Board *cs, int n, int k2) {
+  float v[MAXC];
+  for (int i = 0; i < n; i++) v[i] = finalScore(&cs[i], 0);
+  int top[MAXC];
+  int k = topk(v, n, 3, top);
+  float best = -1.0e30f;
+  for (int t = 0; t < k; t++) {
+    Board *c = &cs[top[t]];
+    float x = c->finished ? (float)c->score : (float)((double)c->score + (double)lookTarget(c, k2));
+    if (x > best) best = x;
+  }
+  return best;
+}
+// Points still to come from b under the two-piece player (3:2): a three-piece target.
+static float lookTarget3(const Board *b) {
+  double total = 0;
+  Board cs[MAXC];
+  for (int p = 0; p < 7; p++) {
+    int n = choices(b, p, cs);
+    if (n == 0) continue;
+    total += (double)bestDeep(cs, n, 2) - (double)b->score;
+  }
+  return (float)(total / 7.0);
+}
+
+#pragma pack(push, 1)
+typedef struct {
+  uint32_t seed, move;
+  uint16_t rows[20];
+  int32_t linesCleared, score;
+  float v0, v1;   // the network's heads: points still to come
+  float t2;       // lookTargets(b, 3): points to come under one-piece lookahead (exact over two pieces)
+  float t3;       // points to come under two-piece lookahead (exact over three pieces); NaN if not sampled
+  float ret;      // points v10 actually went on to score in this game from b
+} Record;
+#pragma pack(pop)
+
+static uint64_t rngState = 88172645463325252ull;
+static double rnd(void) { rngState ^= rngState << 13; rngState ^= rngState >> 7; rngState ^= rngState << 17; return (rngState >> 11) * (1.0 / 9007199254740992.0); }
+
+// One v10 game on `seed`, every non-final board on its path labelled; writes the records to f.
+static void genGame(int seed, double t3frac, FILE *f) {
+  Board b; memset(&b, 0, sizeof b); b.linesMax = 130;
+  Pieces pc = {(uint32_t)seed};
+  rngState = 0x9E3779B97F4A7C15ull ^ (uint64_t)seed * 0x100000001B3ull;
+  Record *rs = malloc(sizeof(Record) * 2600);
+  int nrec = 0, positions = 0;
+  Board cs[MAXC];
+  while (1) {
+    positions++;
+    if (b.finished || maxHeight(&b) > 15) break;
+    if (positions > 1) {
+      Record *r = &rs[nrec++];
+      memset(r, 0, sizeof *r);
+      r->seed = seed; r->move = positions - 1;
+      memcpy(r->rows, b.rows, 40);
+      r->linesCleared = b.linesCleared; r->score = b.score;
+      float v[2]; valueNet(&b, v); r->v0 = v[0]; r->v1 = v[1];
+      r->t2 = lookTarget(&b, 3);
+      r->t3 = rnd() < t3frac ? lookTarget3(&b) : NAN;
+    }
+    int n = choices(&b, nextPiece(&pc), cs);
+    if (n == 0) break;
+    b = cs[choose(cs, n)];
+  }
+  for (int i = 0; i < nrec; i++) rs[i].ret = (float)(b.score - rs[i].score);
+  fwrite(rs, sizeof(Record), nrec, f);
+  free(rs);
+  printf("%d %d %d %d %d %d\n", seed, b.score, positions, b.linesCleared, b.tetrises, nrec);
+  fflush(stdout);
+}
+
+static void playGame(int seed) {
+  Board b; memset(&b, 0, sizeof b); b.linesMax = 130;
+  Pieces pc = {(uint32_t)seed};
+  int positions = 0;
+  Board cs[MAXC];
+  while (1) {
+    positions++;
+    if (b.finished || maxHeight(&b) > 15) break;
+    if (positions == 2500) { fprintf(stderr, "trap\n"); exit(3); }
+    int n = choices(&b, nextPiece(&pc), cs);
+    if (n == 0) break;
+    b = cs[choose(cs, n)];
+  }
+  printf("%d %d %d %d %d\n", seed, b.score, positions, b.linesCleared, b.tetrises);
+  fflush(stdout);
+}
+
+int main(int argc, char **argv) {
+  initTables();
+  if (argc == 6 && !strcmp(argv[1], "label")) {
+    // ts label <dual.weights> <compact 200 chars> <linesCleared> <score>: print t2 and t3 for one board
+    if (!loadWeights(argv[2], V, 12)) return 1;
+    Board b; memset(&b, 0, sizeof b); b.linesMax = 130;
+    for (int x = 0; x < 200; x++) if (argv[3][x] == '1') flip(&b, x / 10, x % 10);
+    b.linesCleared = atoi(argv[4]); b.score = atoi(argv[5]);
+    printf("t2 %.6f t3 %.6f\n", lookTarget(&b, 3), lookTarget3(&b));
+    return 0;
+  }
+  if (argc == 7 && !strcmp(argv[1], "gen")) {
+    // ts gen <dual.weights> <seed> <out file> <t3 fraction> <look>: one labelled game, written atomically
+    if (!loadWeights(argv[2], V, 12)) return 1;
+    look = atoi(argv[6]);
+    char tmp[600]; snprintf(tmp, sizeof tmp, "%s.tmp", argv[4]);
+    FILE *f = fopen(tmp, "wb");
+    if (!f) { fprintf(stderr, "cannot write %s\n", tmp); return 1; }
+    genGame(atoi(argv[3]), atof(argv[5]), f);
+    if (fclose(f) != 0 || rename(tmp, argv[4]) != 0) { fprintf(stderr, "cannot finish %s\n", argv[4]); return 1; }
+    return 0;
+  }
+  if (argc < 5 || strcmp(argv[1], "play")) {
+    fprintf(stderr, "usage: ts play <dual.weights> <from> <to> [look=K] [margin=M] [spatial=F] [deep=K2] [gen=DIR]\n");
+    return 1;
+  }
+  if (!loadWeights(argv[2], V, 12)) return 1;
+  int from = atoi(argv[3]), to = atoi(argv[4]);
+  const char *genDir = NULL;
+  for (int i = 5; i < argc; i++) {
+    if (!strncmp(argv[i], "look=", 5)) look = atoi(argv[i] + 5);
+    else if (!strncmp(argv[i], "margin=", 7)) margin = atoi(argv[i] + 7);
+    else if (!strncmp(argv[i], "deep=", 5)) deep = atoi(argv[i] + 5);
+    else if (!strncmp(argv[i], "spatial=", 8)) { if (!loadWeights(argv[i] + 8, S, 22)) return 1; haveSpatial = 1; }
+    else if (!strncmp(argv[i], "gen=", 4)) genDir = argv[i] + 4;
+    else if (!strcmp(argv[i], "fast")) useFast = 1;
+    else if (!strcmp(argv[i], "exact")) useFast = 0;
+    else { fprintf(stderr, "unknown option %s\n", argv[i]); return 1; }
+  }
+  for (int s = from; s <= to; s++) {
+    if (genDir) {
+      char path[512]; snprintf(path, sizeof path, "%s/%d", genDir, s);
+      genOut = fopen(path, "wb");
+    }
+    playGame(s);
+    if (genOut) { fclose(genOut); genOut = NULL; }
+  }
+  if (margin >= 0 && moves) fprintf(stderr, "root placements searched per move: %f\n", (double)rootSearched / moves);
+  return 0;
+}
