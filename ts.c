@@ -6,9 +6,12 @@
 //     margin=M      only candidates within M points of the best are searched (voltrevo/turbostack#2)
 //     spatial=F     the residual CNN correction from voltrevo/turbostack#4
 //     deep=K2       two pieces ahead (`deepLook` 3:K2)
+//     roll=N,D[,S]  stochastic search: each candidate valued by N rollouts D pieces deep, the first S pieces enumerated
+//                   (default 1; N a multiple of 7^S), placed greedily by head 1; add `b` to balance later depths
 //     exact         the networks summed in the wac port's order, rather than the faster vector code
-//   ts gen   <dual.weights> <seed> <out> <t3 fraction> <look>   one game, every position labelled (README.md)
+//   ts gen   <dual.weights> <seed> <out> <N> <look>   one game, every position labelled, rollouts of N sequences (README.md)
 //   ts label <dual.weights> <200-char board> <lines cleared> <score>   one board's two- and three-piece targets
+//   ts probe <dual.weights> <from> <to> <every> <N> <R> [balance]   candidate values by search and by rollouts
 //
 // The fast (default) and exact arithmetic sum in different orders. On seeds 1-200 both play every game exactly as
 // the wac port does (docs/runs/one-piece-1-200.txt there).
@@ -582,6 +585,62 @@ static void writeRecord(const Board *b, float score, float target) {
   fwrite(buf, 4, 23, genOut);
 }
 
+
+// ---------------- stochastic search ----------------
+// Each root candidate valued by rollouts: rollN piece sequences of rollD pieces, the same sequences for every candidate,
+// the first rollStrat pieces enumerated exactly (so rollN is a multiple of 7^rollStrat) and the rest drawn at random
+// from a stream of the search's own. Each piece is placed greedily by head 1; a sequence is worth the score it reaches
+// plus head 1's value of its last board, or its final score if the game ends.
+static int rollN = 0, rollD = 0, rollStrat = 1, rollBalance = 0;
+static uint64_t searchRng = 0x2545F4914F6CDD1Dull;
+static uint32_t srand32(void) { searchRng ^= searchRng << 13; searchRng ^= searchRng >> 7; searchRng ^= searchRng << 17; return (uint32_t)(searchRng >> 32); }
+
+static float rollout(const Board *c, const unsigned char *seq) {
+  Board b = *c;
+  Board cs[MAXC];
+  float last = 0;
+  int moved = 0;
+  for (int step = 0; step < rollD; step++) {
+    if (b.finished) return (float)b.score;
+    int n = choices(&b, seq[step], cs);
+    if (n == 0) return (float)b.score;
+    int best = 0; float bv = -1.0e30f;
+    for (int j = 0; j < n; j++) {
+      float q = cs[j].finished ? (float)cs[j].score : finalScore(&cs[j], 1);
+      if (q > bv) { bv = q; best = j; }
+    }
+    b = cs[best]; last = bv; moved = 1;
+  }
+  return moved ? last : (b.finished ? (float)b.score : finalScore(&b, 1));
+}
+
+static void rolloutValues(Board *cs, int k, const int *top, float *out) {
+  static unsigned char seqs[4096 * 64];
+  for (int i = 0; i < rollN; i++) {
+    int x = i;
+    for (int d = 0; d < rollD; d++) {
+      if (d < rollStrat) { seqs[i * 64 + d] = x % 7; x /= 7; }
+      else seqs[i * 64 + d] = (unsigned char)(((uint64_t)srand32() * 7) >> 32);
+    }
+  }
+  // Balanced: past the enumerated pieces, each depth holds every piece exactly N/7 times, in a random order.
+  if (rollBalance)
+    for (int d = rollStrat; d < rollD; d++) {
+      for (int i = 0; i < rollN; i++) seqs[i * 64 + d] = i % 7;
+      for (int i = rollN - 1; i > 0; i--) {
+        int j = (int)(((uint64_t)srand32() * (uint64_t)(i + 1)) >> 32);
+        unsigned char t = seqs[i * 64 + d]; seqs[i * 64 + d] = seqs[j * 64 + d]; seqs[j * 64 + d] = t;
+      }
+    }
+  for (int t = 0; t < k; t++) {
+    Board *c = &cs[top[t]];
+    if (c->finished) { out[top[t]] = (float)c->score; continue; }
+    double sum = 0;
+    for (int i = 0; i < rollN; i++) sum += rollout(c, seqs + i * 64);
+    out[top[t]] = (float)(sum / rollN);
+  }
+}
+
 // Pick a move among cs[0..n).
 static int choose(Board *cs, int n) {
   float v[MAXC];
@@ -602,6 +661,10 @@ static int choose(Board *cs, int n) {
   k = topk(v, n, k, top);
   float out[MAXC];
   for (int i = 0; i < n; i++) out[i] = -1.0e30f;
+  if (rollN > 0) {
+    rolloutValues(cs, k, top, out);
+    return argmaxf(out, n);
+  }
   for (int t = 0; t < k; t++) {
     Board *c = &cs[top[t]];
     if (deep) {
@@ -666,6 +729,17 @@ static float lookTarget3(const Board *b) {
   return (float)(total / 7.0);
 }
 
+// A board's value by rollouts, as points still to come: N sequences of D pieces (the first two enumerated, every later
+// depth holding each piece exactly N/7 times), each placed greedily by head 1, then head 1's value of the last board.
+static float rolloutTarget(Board *b, int N, int D, uint64_t stream) {
+  rollN = N; rollD = D; rollStrat = 2; rollBalance = 1;
+  searchRng = 0x9E3779B97F4A7C15ull * stream ^ 0xD1B54A32D192ED03ull;
+  int top[1] = {0}; float out[1];
+  rolloutValues(b, 1, top, out);
+  rollN = 0; rollBalance = 0;
+  return out[0] - (float)b->score;
+}
+
 #pragma pack(push, 1)
 typedef struct {
   uint32_t seed, move;
@@ -673,19 +747,15 @@ typedef struct {
   int32_t linesCleared, score;
   float v0, v1;   // the network's heads: points still to come
   float t2;       // lookTargets(b, 3): points to come under one-piece lookahead (exact over two pieces)
-  float t3;       // points to come under two-piece lookahead (exact over three pieces); NaN if not sampled
+  float r12, r24; // points to come by rollouts 12 and 24 pieces deep (rolloutTarget)
   float ret;      // points v10 actually went on to score in this game from b
 } Record;
 #pragma pack(pop)
 
-static uint64_t rngState = 88172645463325252ull;
-static double rnd(void) { rngState ^= rngState << 13; rngState ^= rngState >> 7; rngState ^= rngState << 17; return (rngState >> 11) * (1.0 / 9007199254740992.0); }
-
-// One v10 game on `seed`, every non-final board on its path labelled; writes the records to f.
-static void genGame(int seed, double t3frac, FILE *f) {
+// One v10 game on `seed`, every non-final board on its path labelled, rollouts of `N` sequences; writes to f.
+static void genGame(int seed, int N, FILE *f) {
   Board b; memset(&b, 0, sizeof b); b.linesMax = 130;
   Pieces pc = {(uint32_t)seed};
-  rngState = 0x9E3779B97F4A7C15ull ^ (uint64_t)seed * 0x100000001B3ull;
   Record *rs = malloc(sizeof(Record) * 2600);
   int nrec = 0, positions = 0;
   Board cs[MAXC];
@@ -700,7 +770,9 @@ static void genGame(int seed, double t3frac, FILE *f) {
       r->linesCleared = b.linesCleared; r->score = b.score;
       float v[2]; valueNet(&b, v); r->v0 = v[0]; r->v1 = v[1];
       r->t2 = lookTarget(&b, 3);
-      r->t3 = rnd() < t3frac ? lookTarget3(&b) : NAN;
+      uint64_t stream = (uint64_t)seed * 7919 + (uint64_t)positions * 4;
+      r->r12 = rolloutTarget(&b, N, 12, stream + 1);
+      r->r24 = rolloutTarget(&b, N, 24, stream + 2);
     }
     int n = choices(&b, nextPiece(&pc), cs);
     if (n == 0) break;
@@ -713,9 +785,55 @@ static void genGame(int seed, double t3frac, FILE *f) {
   fflush(stdout);
 }
 
+
+// ---------------- probe: how candidate values compare across searches ----------------
+// Plays v10 on `seed`; at every `every`-th move, for the top 3 candidates by head 0, prints one line per candidate:
+//   seed move cand score one two r(D=2)x R ... r(D=24)x R
+// one: v10's one-piece value; two: the two-piece (3:2) value; then rollouts, N sequences, first 2 pieces exact,
+// at depths 2 3 6 12 24, each R times with independent streams.
+static const int PROBE_D[] = {2, 3, 6, 12, 24};
+static void probeGame(int seed, int every, int N, int R) {
+  Board b; memset(&b, 0, sizeof b); b.linesMax = 130;
+  Pieces pc = {(uint32_t)seed};
+  int positions = 0;
+  Board cs[MAXC];
+  while (1) {
+    positions++;
+    if (b.finished || maxHeight(&b) > 15) break;
+    int n = choices(&b, nextPiece(&pc), cs);
+    if (n == 0) break;
+    if (positions % every == 0 && n >= 3) {
+      float v[MAXC]; int top[3];
+      for (int i = 0; i < n; i++) v[i] = finalScore(&cs[i], 0);
+      topk(v, n, 3, top);
+      float vals[5][8][3];
+      for (int di = 0; di < 5; di++)
+        for (int r = 0; r < R; r++) {
+          rollN = N; rollD = PROBE_D[di]; rollStrat = 2;
+          searchRng = 0x9E3779B97F4A7C15ull * (uint64_t)(seed * 4099 + positions * 131 + r * 7 + di + 1) ^ 0xD1B54A32D192ED03ull;
+          float out[MAXC];
+          rolloutValues(cs, 3, top, out);
+          for (int t = 0; t < 3; t++) vals[di][r][t] = out[top[t]];
+        }
+      rollN = 0;
+      for (int t = 0; t < 3; t++) {
+        Board *c = &cs[top[t]];
+        float one = c->finished ? (float)c->score : onePiece(c, NULL, NULL, NULL);
+        float two = c->finished ? (float)c->score : (float)((double)c->score + (double)lookTarget(c, 2));
+        printf("%d %d %d %d %.2f %.2f", seed, positions, t, c->score, one, two);
+        for (int di = 0; di < 5; di++) for (int r = 0; r < R; r++) printf(" %.2f", vals[di][r][t]);
+        printf("\n");
+      }
+      fflush(stdout);
+    }
+    b = cs[choose(cs, n)];
+  }
+}
+
 static void playGame(int seed) {
   Board b; memset(&b, 0, sizeof b); b.linesMax = 130;
   Pieces pc = {(uint32_t)seed};
+  searchRng = 0xD1B54A32D192ED03ull ^ ((uint64_t)(uint32_t)seed * 0x9E3779B97F4A7C15ull);
   int positions = 0;
   Board cs[MAXC];
   while (1) {
@@ -741,14 +859,21 @@ int main(int argc, char **argv) {
     printf("t2 %.6f t3 %.6f\n", lookTarget(&b, 3), lookTarget3(&b));
     return 0;
   }
+  if ((argc == 8 || argc == 9) && !strcmp(argv[1], "probe")) {
+    // ts probe <dual.weights> <from> <to> <every> <N> <R> [balance]
+    if (!loadWeights(argv[2], V, 12)) return 1;
+    if (argc == 9) rollBalance = atoi(argv[8]);
+    for (int sd = atoi(argv[3]); sd <= atoi(argv[4]); sd++) probeGame(sd, atoi(argv[5]), atoi(argv[6]), atoi(argv[7]));
+    return 0;
+  }
   if (argc == 7 && !strcmp(argv[1], "gen")) {
-    // ts gen <dual.weights> <seed> <out file> <t3 fraction> <look>: one labelled game, written atomically
+    // ts gen <dual.weights> <seed> <out file> <rollout sequences> <look>: one labelled game, written atomically
     if (!loadWeights(argv[2], V, 12)) return 1;
     look = atoi(argv[6]);
     char tmp[600]; snprintf(tmp, sizeof tmp, "%s.tmp", argv[4]);
     FILE *f = fopen(tmp, "wb");
     if (!f) { fprintf(stderr, "cannot write %s\n", tmp); return 1; }
-    genGame(atoi(argv[3]), atof(argv[5]), f);
+    genGame(atoi(argv[3]), atoi(argv[5]), f);
     if (fclose(f) != 0 || rename(tmp, argv[4]) != 0) { fprintf(stderr, "cannot finish %s\n", argv[4]); return 1; }
     return 0;
   }
@@ -767,6 +892,13 @@ int main(int argc, char **argv) {
     else if (!strncmp(argv[i], "gen=", 4)) genDir = argv[i] + 4;
     else if (!strcmp(argv[i], "fast")) useFast = 1;
     else if (!strcmp(argv[i], "exact")) useFast = 0;
+    else if (!strncmp(argv[i], "roll=", 5)) {
+      // roll=N,D[,S]: N sequences of D pieces, the first S enumerated (default 1)
+      if (sscanf(argv[i] + 5, "%d,%d,%d", &rollN, &rollD, &rollStrat) < 2) { fprintf(stderr, "roll=N,D[,S]\n"); return 1; }
+      int m = 1; for (int q = 0; q < rollStrat; q++) m *= 7;
+      char *b3 = strchr(argv[i] + 5, 'b'); if (b3) rollBalance = 1;
+      if (rollN % m || rollN > 4096 || rollD > 64 || rollD < 1) { fprintf(stderr, "roll: N a multiple of 7^S, at most 4096; D in 1..64\n"); return 1; }
+    }
     else { fprintf(stderr, "unknown option %s\n", argv[i]); return 1; }
   }
   for (int s = from; s <= to; s++) {

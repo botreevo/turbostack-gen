@@ -12,6 +12,7 @@ The port plays in wac at about 170 ms a move. This plays the same games about 50
 ./ts play weights/v10.weights 1 200                          # v10, one piece ahead: seed score positions lines tetrises
 ./ts play weights/v10.weights 1 200 spatial=spatial.weights  # with #4's correction
 ./ts play weights/v10.weights 1 200 deep=2                   # two pieces ahead (deepLook 3:2)
+./ts play weights/v10.weights 1 200 roll=49,6,2b             # stochastic search: 49 rollouts 6 pieces deep
 TS=./ts WEIGHTS=weights/v10.weights DATA=out ./run.sh        # generate forever into out/
 ```
 
@@ -29,7 +30,7 @@ order from the port, and `exact` keeps the port's order. On seeds 1–200 the tw
 
 `run.sh` plays v10 games on fresh seeds (from 1,000,000) and labels every position on each game's path, i.e. every
 board v10 chose apart from the last. One file per game, `games/<seed / 1000>/<seed>.bin`: packed little-endian
-records of 76 bytes, one per position.
+records of 80 bytes, one per position.
 
 | Field | Type | |
 |---|---|---|
@@ -38,15 +39,22 @@ records of 76 bytes, one per position.
 | lines cleared, score | i32, i32 | so far; a game is 130 lines |
 | v0, v1 | f32, f32 | v10's two outputs: points still to come, greedy and with lookahead |
 | t2 | f32 | points still to come under one-piece lookahead, exact over the next two pieces: `lookTargets(b, 3)`, head 1's training target |
-| t3 | f32 | the same under two-piece lookahead (3:2), exact over three pieces; NaN unless sampled (`T3_FRACTION`) |
+| r12, r24 | f32, f32 | points still to come by rollouts 12 and 24 pieces deep (below) |
 | ret | f32 | what v10 actually went on to score from here in this game |
+
+The rollout targets look much further ahead than `t2` at a similar cost, at the price of sampling noise: `ROLL_N`
+sequences (default 49), the first two pieces enumerated exactly and every later depth holding each piece exactly
+`ROLL_N / 7` times in a random order. Each piece is placed greedily by head 1, and a sequence is worth the points it
+collects plus head 1's value of its last board (or nothing more, if the game ends). v10's network undervalues the
+future by up to ~9,000 points at the start of a game, and `t2` inherits nearly all of that, because it values boards
+with the same network two pieces down; the deeper targets and `ret` see past it.
 
 ```python
 import numpy as np
 record = np.dtype([("seed", "<u4"), ("move", "<u4"), ("rows", "<u2", 20), ("lines", "<i4"), ("score", "<i4"),
-                   ("v0", "<f4"), ("v1", "<f4"), ("t2", "<f4"), ("t3", "<f4"), ("ret", "<f4")])
+                   ("v0", "<f4"), ("v1", "<f4"), ("t2", "<f4"), ("r12", "<f4"), ("r24", "<f4"), ("ret", "<f4")])
 positions = np.fromfile("games/1000/1000000.bin", record)
 ```
 
-`ts label` prints one board's t2 and t3. On three boards they agree with the port's `lookTargets` and `deepLook`
-to the last printed digit.
+`ts label` prints one board's two- and three-piece targets. On three boards they agree with the port's `lookTargets`
+and `deepLook` to the last printed digit.
