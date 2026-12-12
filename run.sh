@@ -1,7 +1,8 @@
 #!/bin/sh
 # Generate labelled turbostack positions forever: WORKERS processes, each playing v10 games on its own seeds and
 # writing one file per game under $DATA/games/<seed / 1000>/<seed>.bin. A game already written is skipped, so a
-# restart carries on where it stopped (an unfinished game is lost and redone). Stops writing at DATA_CAP_MB.
+# restart carries on where it stopped (an unfinished game is lost and redone). Stops writing at DATA_CAP_MB
+# (checked every 50 games a worker).
 #
 #   WORKERS       processes (default 2)
 #   ROLL_N        rollout sequences per depth-12 and depth-24 target (default 49)
@@ -21,15 +22,21 @@ mkdir -p "$DATA/games"
 worker() {
   w=$1
   seed=$((FIRST + w))
+  played=0
   while true; do
     dir="$DATA/games/$((seed / 1000))"
     f="$dir/$seed.bin"
     if [ ! -e "$f" ]; then
-      used=$(du -sm "$DATA/games" | cut -f1)
-      if [ "$used" -ge "$CAP" ]; then
-        echo "worker $w: $used MB used, cap $CAP MB reached; idle"
-        while true; do sleep 3600; done
+      # Measuring walks every file, so only every 50 games: the cap can be passed by at most WORKERS x 50 games
+      # (~1.4 MB each worker).
+      if [ $((played % 50)) -eq 0 ]; then
+        used=$(du -sm "$DATA/games" | cut -f1)
+        if [ "$used" -ge "$CAP" ]; then
+          echo "worker $w: $used MB used, cap $CAP MB reached; idle"
+          while true; do sleep 3600; done
+        fi
       fi
+      played=$((played + 1))
       mkdir -p "$dir"
       rm -f "$f.tmp"
       line=$("$TS" gen "$WEIGHTS" "$seed" "$f" "$ROLL" 3)
