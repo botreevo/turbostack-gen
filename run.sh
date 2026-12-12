@@ -2,7 +2,7 @@
 # Generate labelled turbostack positions forever: WORKERS processes, each playing v10 games on its own seeds and
 # writing one file per game under $DATA/games/<seed / 1000>/<seed>.bin. A game already written is skipped, so a
 # restart carries on where it stopped (an unfinished game is lost and redone). Stops writing at DATA_CAP_MB
-# (checked every 50 games a worker).
+# (checked every 50 games a worker), and starts again if space is freed. A game that fails is logged and skipped.
 #
 #   WORKERS       processes (default 2)
 #   ROLL_N        rollout sequences per depth-12 and depth-24 target (default 49)
@@ -28,19 +28,25 @@ worker() {
     f="$dir/$seed.bin"
     if [ ! -e "$f" ]; then
       # Measuring walks every file, so only every 50 games: the cap can be passed by at most WORKERS x 50 games
-      # (~1.4 MB each worker).
+      # (~1.4 MB each worker). At the cap, check again hourly, so space freed by a copy-out is used without a restart.
       if [ $((played % 50)) -eq 0 ]; then
-        used=$(du -sm "$DATA/games" | cut -f1)
-        if [ "$used" -ge "$CAP" ]; then
-          echo "worker $w: $used MB used, cap $CAP MB reached; idle"
-          while true; do sleep 3600; done
-        fi
+        said=""
+        while used=$(du -sm "$DATA/games" | cut -f1); [ "$used" -ge "$CAP" ]; do
+          [ -n "$said" ] || echo "worker $w: $used MB used, cap $CAP MB reached; checking hourly"
+          said=1
+          sleep 3600
+        done
       fi
       played=$((played + 1))
       mkdir -p "$dir"
       rm -f "$f.tmp"
-      line=$("$TS" gen "$WEIGHTS" "$seed" "$f" "$ROLL" 3)
-      echo "$(date -u +%FT%TZ) $line" >> "$DATA/games.log"
+      # A game that fails is logged and skipped, so one bad seed can't stop this worker for good.
+      if line=$("$TS" gen "$WEIGHTS" "$seed" "$f" "$ROLL" 3); then
+        echo "$(date -u +%FT%TZ) $line" >> "$DATA/games.log"
+      else
+        echo "$(date -u +%FT%TZ) $seed failed (exit $?), skipped" >> "$DATA/games.log"
+        rm -f "$f.tmp"
+      fi
     fi
     seed=$((seed + WORKERS))
   done
