@@ -4,11 +4,21 @@
 #include <omp.h>
 #include <unistd.h>
 
+#ifdef CNN_SPATIAL
+#ifndef CNN_RBF
+#define CNN_RBF
+#endif
+#endif
+
 // Optional smooth encoding alongside the original scalar. Log spacing gives
 // finer resolution near game end. One centre spacing per standard deviation.
 #ifdef CNN_RBF
 enum { Extra = 14 };
+#ifdef CNN_SPATIAL
+#define MAGIC 0x434e4e33
+#else
 #define MAGIC 0x434e4e32
+#endif
 static float basis[131][Extra];
 static void initBasis(void) {
   for (int left = 0; left <= 130; left++) {
@@ -24,10 +34,27 @@ enum { Extra = 0 };
 #define MAGIC 0x434e4e31
 #endif
 
-enum { H = 16, F = 4 * H + 2 + Extra, A = 64, B = 512, Patterns = 512 };
+enum { H = 16, A = 64, B = 512 };
+#ifdef CNN_SPATIAL
+enum { Bits = 12, R = 24, D = 64, Spatial = 18 * R + 10 * H, F = Spatial + Extra + 1 };
+// Last row of each matrix holds the biases.
+typedef struct {
+  float kernel[Bits+1][H], rows[10*H+1][R], cols[18*H+1][H];
+  float dense[F+1][D], residual[D+1][D], out[D+1];
+} Net;
+typedef struct {
+  float x[F], h[D], branch[D];
+} Cache;
+#else
+enum { Bits = 9, F = 4 * H + 2 + Extra };
 typedef struct {
   float kernel[10][H], dense[F][H], out[H];
 } Net;
+typedef struct {
+  float x[F], h[H];
+} Cache;
+#endif
+enum { Patterns = 1 << Bits };
 typedef struct {
   Board b;
   Pieces rng;
@@ -42,9 +69,6 @@ typedef struct {
   double u, v;
 } Pair;
 typedef struct {
-  float x[F], h[H];
-} Cache;
-typedef struct {
   float t[Patterns][H];
 } Table;
 static State s;
@@ -53,22 +77,25 @@ static Pair batch[B];
 
 static float act(float x) { return x > 0 ? x : .05f * x; }
 static float deriv(float x) { return x > 0 ? 1 : .05f; }
-// All binary 3x3 receptive fields. Shared convolution, including bias.
+// All binary receptive fields. Shared convolution, including bias.
 static void build(const Net *net, Table *table) {
   for (int p = 0; p < Patterns; p++)
     for (int j = 0; j < H; j++) {
-      float a = net->kernel[9][j];
-      for (int i = 0; i < 9; i++)
+      float a = net->kernel[Bits][j];
+      for (int i = 0; i < Bits; i++)
         if (p >> i & 1)
           a += net->kernel[i][j];
       table->t[p][j] = act(a);
     }
 }
-// Solid walls and floor, open ceiling. Sum-pool within four five-row bands.
+// Solid walls and floor, open ceiling.
 static inline int row(const Board *b, int y) { return y == 20 ? 4095 : 2049 | (y < 0 ? 0 : b->rows[y] << 1); }
 static inline int patch(int a, int b, int c, int j) {
   return ((a >> j) & 7) | (((b >> j) & 7) << 3) | (((c >> j) & 7) << 6);
 }
+#ifdef CNN_SPATIAL
+#include "spatial.h"
+#else
 static float forward(const Board *b, const Net *net, const Table *table, Cache *c) {
   if (b->finished)
     return 0;
@@ -104,10 +131,6 @@ static float forward(const Board *b, const Net *net, const Table *table, Cache *
   }
   return v;
 }
-static float value(const Board *b) {
-  Cache c;
-  return 1000 * forward(b, &s.net, &online, &c);
-}
 static void back(const Board *b, Cache *c, float e, Net *g, Table *dt) {
   if (b->finished)
     return;
@@ -134,6 +157,11 @@ static void back(const Board *b, Cache *c, float e, Net *g, Table *dt) {
         w[k] += z[k];
     }
   }
+}
+#endif
+static float value(const Board *b) {
+  Cache c;
+  return 1000 * forward(b, &s.net, &online, &c);
 }
 static int rankMoves(Board *c, int n, int *second) {
   float best = -1e30f, next = -1e30f;
@@ -239,8 +267,8 @@ static void kernelGradient(Net *g, const Table *dt) {
   for (int p = 0; p < Patterns; p++)
     for (int j = 0; j < H; j++) {
       float d = dt->t[p][j] * deriv(online.t[p][j]);
-      g->kernel[9][j] += d;
-      for (int i = 0; i < 9; i++)
+      g->kernel[Bits][j] += d;
+      for (int i = 0; i < Bits; i++)
         if (p >> i & 1)
           g->kernel[i][j] += d;
     }
@@ -269,6 +297,9 @@ static void fit(enum Loss loss) {
       }
       kernelGradient(&g, &dt);
 #define UPDATE(x) step(&s.net.x, &s.m.x, &s.v.x, g.x)
+#ifdef CNN_SPATIAL
+      SPATIAL_PARAMS(UPDATE);
+#else
       for (int j = 0; j < H; j++) {
         UPDATE(out[j]);
         for (int i = 0; i < F; i++)
@@ -276,10 +307,14 @@ static void fit(enum Loss loss) {
         for (int i = 0; i < 10; i++)
           UPDATE(kernel[i][j]);
       }
+#endif
 #undef UPDATE
       build(&s.net, &online);
     }
 #define EMA(x) s.target.x += .1f * (s.net.x - s.target.x)
+#ifdef CNN_SPATIAL
+  SPATIAL_PARAMS(EMA);
+#else
   for (int j = 0; j < H; j++) {
     EMA(out[j]);
     for (int i = 0; i < F; i++)
@@ -287,6 +322,7 @@ static void fit(enum Loss loss) {
     for (int i = 0; i < 10; i++)
       EMA(kernel[i][j]);
   }
+#endif
 #undef EMA
   build(&s.target, &slow);
 }
@@ -395,6 +431,9 @@ int main(int argc, char **argv) {
       s.actor[a].b.linesMax = 130;
     }
     Pieces init = {seed};
+#ifdef CNN_SPATIAL
+    initSpatial(&s.net, &init);
+#else
     for (int j = 0; j < H; j++) {
       for (int i = 0; i < 10; i++)
         s.net.kernel[i][j] = .7 * (uniform(&init) - .5);
@@ -404,6 +443,7 @@ int main(int argc, char **argv) {
         if (i < 4 * H || i >= F - 2)
           s.net.dense[i][j] = .3 * (uniform(&init) - .5);
     }
+#endif
     s.target = s.net;
   } else if (argc == 4 && !strcmp(argv[1], "resume"))
     load(argv[2]);

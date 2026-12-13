@@ -262,3 +262,33 @@ CNN_GAMES=smooth.games CNN_DEPTH=1 ./cnn-rbf eval smooth.ckpt 50001 1000 2>smoot
 
 Repeat with training seed 2 and different filenames. For the control, omit the compile-time flag
 and keep CNN_LOSS=absolute. The comparison changes both the input encoding and parameter count.
+
+### V10-sized single-head spatial experiment
+
+`CNN_SPATIAL` enables the smooth inputs automatically. The 51,833 parameters are
+trained from scratch. No V10 weights, labels or game files enter training.
+
+```sh
+gcc -O3 -march=native -fopenmp -DCNN_SPATIAL cnn.c -lm -o cnn-spatial
+export OMP_NUM_THREADS=2 CNN_LOSS=absolute
+./cnn-spatial new spatial1.ckpt 500 1 16 1
+CNN_DEPTH=1 CNN_GAMES=spatial1.games ./cnn-spatial eval spatial1.ckpt 50001 1000 2>spatial1.depth
+./cnn-spatial resume spatial1.ckpt 1000
+```
+
+Use separate paths for seed 2. For comparison to smooth-v1, evaluate every 500
+updates through 10,000 on the same games. Compare with V10 using
+`./ts play weights/v10.weights 50001 51000 look=0`. The experiment matches updates
+and rollout sampling. Expect substantially more CPU time per update.
+
+Like V10, apply 16 valid 4×3 filters to the board with walls and floor. Look up
+the 4,096 possible binary windows per weight snapshot. Each of the 18 rows
+projects to 24 features and each of the 10 columns to 16, sharing weights
+within each axis. Concatenate 592 spatial and 15 remaining-line features,
+then apply a 64-unit hidden layer, a 64-unit residual layer and a scalar
+readout. Hidden activations retain the small trainer's leaky slope of 0.05.
+Hidden weights start uniformly in ±sqrt(1.5 / fan-in). Biases and readout
+start at zero. The rollout, loss, optimizer and EMA code is shared.
+
+Run `./check-spatial.sh` for gradient, restart and checkpoint compatibility
+checks. The new checkpoint format is separate from both smaller models.
