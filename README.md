@@ -58,3 +58,207 @@ positions = np.fromfile("games/1000/1000000.bin", record)
 
 `ts label` prints one board's two- and three-piece targets. On three boards they agree with the port's `lookTargets`
 and `deepLook` to the last printed digit.
+
+## Paired rollout experiment
+
+`learn.c` trains a small greedy player from empty boards, random hidden weights and zero initial predictions.
+It shares the native rules and piece generator with ts.c. It needs neither the v10 weights nor a labelled dataset.
+
+```sh
+gcc -O3 -march=native -fopenmp learn.c -lm -o learn
+export OMP_NUM_THREADS=4
+./check-learn.sh
+./learn new run.ckpt 120 1 8 1       # stop at update 120, seed 1, depth 8, one stream per pair
+./learn resume run.ckpt 220          # absolute update number
+./learn eval run.ckpt 1 1000         # first game seed and count
+```
+
+Output columns are update, mean score, mean lines, mean tetrises and fraction reaching 130 lines.
+Training reports seeds 1001–1100 every five updates and at the start and end. Set LEARN_TRACE=1
+for the selected step and selection score on stderr. Each update atomically replaces the checkpoint,
+including Adam moments, active boards and random streams. Use trusted local files with the same build,
+one writer per path. Copy the file at milestones to retain older models. An interrupted update can be
+repeated from the last checkpoint. Different CPU vector widths can change the training trajectory.
+
+### One update
+
+1. Advance 128 ongoing games by 16 decisions each. Compare the greedy placement with the runner-up or a
+   random alternative, equally often in expectation. Play the alternative 4% of the time.
+2. For each pair draw a shared future piece sequence. Play both continuations greedily with the frozen
+   network. A target is the points collected after the root placement plus the predicted value at the
+   horizon, zero continuation at game end. Average over streams if using more than one. Immediate
+   placement points are added explicitly at decision time and cancel from the prediction error.
+3. Fit four passes over this batch. For residuals u and v in thousands of points the loss is
+   (u − v)² + 0.05(u² + v²). The network is a 32-unit leaky ReLU layer and a linear output over
+   hand-designed board features. The feature set is a substantial prior. No survival reward, artificial
+   starting boards, staged curriculum or pretrained policy is used.
+4. Compare the full update, halfway weights and unchanged weights on the same 48 new games. Continue
+   with the highest mean, preferring smaller steps on ties. Optimizer moments and games always advance.
+   This is noisy selection, so the independent monitoring score can still drop.
+
+For a longer experiment, run separate seeds and compare the same fixed milestones. Use the same depth
+and sample count throughout each run. Reserve fresh seeds for final evaluation. Greedy score is the
+metric here, so compare against other greedy players. The trainer does not change the generator service.
+
+### Fixed-policy score calibration
+
+The training network ranks moves. Its raw output can systematically understate or overstate expected
+score. At a checkpoint, freeze that player and fit a separate predictor for the score it will achieve.
+
+```sh
+./learn calibrate run.ckpt run.score 2000000 4000
+./learn depth run.ckpt run.score 50001 2000 > depth.txt
+```
+
+Both take a first seed and game count. Keep the two game sets disjoint. Use a new score filename each
+time. The local, same-build model is bound to the exact policy weights. Refit after policy changes.
+Calibration plays extra games only at requested checkpoints. It leaves the trainer, its rollout
+bootstrap and move selection untouched.
+
+The two ridge regressions predict remaining points using board features, the player's raw value,
+interactions with lines remaining and a piecewise linear function of lines remaining. Both fit actual
+returns every fourth placement, starting at move one. The second adds a penalty every eight pieces
+on the squared difference between the mean predicted final score then and at move one. This tests
+consistency in expectation without forcing individual games to ignore good or bad draws.
+
+Each output row reports depth after move one, then mean predicted final score using the raw player,
+returns alone, and returns with the consistency penalty, followed by the actual mean. Finished games
+stay in the average with their actual score. This diagnostic measures marginal bias under one policy.
+It cannot establish calibration for every starting board or for a different search policy.
+
+At update 220 with seeds 1 and 2, depth 8 and one sequence per pair, the commands above gave these
+RMS errors of depth-wise means over depths 0–383, in points. These are not individual game errors.
+
+| Training seed | Raw | Returns | Returns + consistency |
+|---|---:|---:|---:|
+| 1 | 1,969 | 77 | 70 |
+| 2 | 1,853 | 61 | 58 |
+
+### Training against completed games
+
+Set LEARN_OBJECTIVE for each new or resume command. It is deliberately separate from the checkpoint
+so different objectives can start with identical weights, optimizer moments, games and random streams.
+Omitting it selects the original paired objective.
+
+* `paired` uses the playing network for move ranking and rollout endpoints.
+* `single` adds supervised returns to the same scalar. Each update plays 64 complete greedy games
+  before fitting. Each minibatch takes one position per game, cycling through 32 stages. With paired
+  rollout errors u and v and completed-game error e, the loss is
+  (u − v)² + 0.05(u² + v² + e²). All three errors are in thousands of points.
+* `dual` plays the same 64 game seeds, fits the depth-regularized regression described above from scratch
+  and uses it at rollout endpoints only. The neural network still plays the games. The critic is rebuilt
+  every update and needs no checkpoint. Its small training set makes it noisier than the 4,000-game fit.
+
+For a controlled continuation from update 220, copy the same checkpoint three times in a fresh directory.
+
+```sh
+for mode in paired single dual; do
+  cp run.ckpt "$mode.ckpt"
+  LEARN_OBJECTIVE=$mode ./learn resume "$mode.ckpt" 260
+  ./learn eval "$mode.ckpt" 50001 1000
+done
+```
+
+The training modes share the same 48-game step selection rule. It rewards gameplay only. The two
+experimental modes incur extra compute and use disjoint seeds for completed returns and step selection.
+To inspect the final dual critic, run calibrate with first seed 1100000000 + 64 times the final update
+and count 64. This is the critic that would be used in the next update. Compare the calibrated column
+of depth for that critic and the raw column for the neural network.
+
+## Continuous raw-board CNN
+
+The separate `cnn.c` experiment trains one scalar from random hidden weights and a zero readout.
+The only inputs are occupancy and the fraction of lines remaining. Games start empty. Each update is
+accepted unconditionally. There is no external data, artificial reward, model selection or training schedule.
+
+```sh
+gcc -O3 -march=native -fopenmp cnn.c -lm -o cnn
+export OMP_NUM_THREADS=4
+./check-cnn.sh
+./cnn new seed1.ckpt 150 1 16 1   # stop at update 150, seed 1, mean depth 16, one stream per pair
+./cnn resume seed1.ckpt 400
+CNN_DEPTH=1 ./cnn eval seed1.ckpt 50001 1000 2>depth.txt
+```
+
+Each row gives update, mean score, lines, tetrises, completion fraction, fraction ending at exactly
+125 lines, opening bias and RMS error across depth means. The last two are points. Positive bias
+means overprediction. `CNN_DEPTH` adds update, depth after move one, predicted final score and
+actual score to stderr, all averaged across the same games including those already finished.
+Evaluation uses greedy play and online estimates throughout. Training monitors games 1001–1050.
+Checkpoints include both weight sets, Adam moments, active boards and RNG states. Use local trusted
+files and the same build. These checkpoints are specific to the CNN. Copy them before resuming
+if you want to retain earlier versions.
+
+### Implementation
+
+* Sixteen learned 3×3 filters run over the board with solid wall and floor padding. Cache the 512
+  binary patch responses and accumulate gradients by patch. Pool each channel over four bands of
+  five rows, concatenate remaining lines, then use a 16-unit dense layer and scalar readout.
+  Both hidden layers use leaky ReLU. Pooling discards the locations of patterns within each band.
+* Advance 64 persistent games by eight decisions each. Pair the best move with the runner-up or
+  a uniform alternative with equal probability. Take the alternative 4% of the time.
+* Each sample uses one shared piece stream and a shared geometric horizon on 1, 2, … with stop
+  probability 1/mean. The 384-piece cap exceeds the longest possible game. Both continuations use
+  the online player. The target is points earned after placement plus the moving-average network
+  at the horizon, with zero future value at termination.
+* As in paired training, fit (u − v)² + 0.05(u² + v²) for the two prediction errors in thousands of
+  points. Use three passes over 512 pairs in batches of 64. After fitting, move the target weights
+  10% toward the online weights. Only the online weights are optimized directly.
+
+An update here uses a quarter as many pairs as the earlier feature model. Matching update numbers
+between these experiments does not match compute or training volume.
+
+### CNN loss comparison
+
+Use `CNN_LOSS` on **both** new and resume. The option is per invocation and is not stored in
+the checkpoint. Keep the same seed, mean depth and sample count when comparing objectives.
+Every mode generates the same kinds of pairs and bootstraps with the moving-average network.
+Here u and v are the two errors against those rollout targets, in thousands of points.
+
+| CNN_LOSS | Loss | Weight on half-difference vs mean error |
+|---|---|---:|
+| paired (default) | (u − v)² + 0.05(u² + v²) | 41 to 1 |
+| equal | (u − v)² + (u² + v²) | 3 to 1 |
+| absolute | u² + v² | 1 to 1 |
+
+The last column follows by substituting u = m + d and v = m − d. Absolute here means fitting
+the individual values with squared error. No mode uses supervised returns from completed games.
+
+```sh
+export OMP_NUM_THREADS=2
+for mode in paired equal absolute; do
+  for seed in 1 2; do
+    run=$mode$seed
+    CNN_LOSS=$mode ./cnn new "$run.ckpt" 600 "$seed" 16 1 > "$run.log"
+    CNN_GAMES="$run.games" CNN_DEPTH=1 ./cnn eval "$run.ckpt" 50001 1000 2>"$run.depth"
+  done
+done
+```
+
+For eval, CNN_GAMES names a new file with one space-separated record per game in seed order.
+Columns are seed, score, lines, tetrises, reached 129 with play continuing (0/1), number of
+decisions at 129 where a clear was available, how often it was declined, predicted remaining
+points on first reaching 129 and actual points thereafter. The last two are zero placeholders
+when the flag is zero. Compare each game's prediction just once. A player that stays at 129
+for a long time should not dominate the mean. Waiting for a larger clear can be rational.
+A prediction above 1,200 at 129 is impossible under these rules.
+
+### Smooth remaining-line inputs
+
+Compile with `-DCNN_RBF` to add 14 overlapping Gaussian radial basis functions to the scalar
+lines-remaining input. For L lines left, set z = 13 log(1 + L) / log(131). Input j is
+exp(−(z − j)² / 2) for j = 0 through 13. Log spacing gives more resolution near the end.
+The basis is tabulated once for all legal line counts. No output bound or reward shaping is used.
+The additional 224 connections start at zero, so the 1,232 shared parameters have the same
+initialization as the original model. The resulting 1,456-parameter network has a distinct
+checkpoint format. Use the matching executable to resume or evaluate.
+
+```sh
+gcc -O3 -march=native -fopenmp -DCNN_RBF cnn.c -lm -o cnn-rbf
+export OMP_NUM_THREADS=2 CNN_LOSS=absolute
+./cnn-rbf new smooth.ckpt 600 1 16 1
+CNN_GAMES=smooth.games CNN_DEPTH=1 ./cnn-rbf eval smooth.ckpt 50001 1000 2>smooth.depth
+```
+
+Repeat with training seed 2 and different filenames. For the control, omit the compile-time flag
+and keep CNN_LOSS=absolute. The comparison changes both the input encoding and parameter count.
