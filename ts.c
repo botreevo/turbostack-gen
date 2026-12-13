@@ -52,7 +52,7 @@ static int bitLength(uint32_t v) { return v ? 32 - __builtin_clz(v) : 0; }
 static int getCell(const Board *b, int i, int j) { return (b->rows[i] >> (9 - j)) & 1; }
 static void flip(Board *b, int i, int j) { b->rows[i] ^= 1 << (9 - j); b->cols[j] ^= 1u << (19 - i); }
 static int linesRemaining(const Board *b) { int r = b->linesMax - b->linesCleared; return r > 0 ? r : 0; }
-static int maxHeight(const Board *b) { int h = 0; for (int j = 0; j < 10; j++) { int x = bitLength(b->cols[j]); if (x > h) h = x; } return h; }
+static inline int maxHeight(const Board *b) { int h = 0; for (int j = 0; j < 10; j++) { int x = bitLength(b->cols[j]); if (x > h) h = x; } return h; }
 
 static int solid(const Board *b, int i, int j) {
   if (j < 0 || j >= 10 || i >= 20) return 1;
@@ -163,6 +163,7 @@ static double uniform(Pieces *p) {
 }
 static int nextPiece(Pieces *p) { return (int)floor(uniform(p) * 7.0); }
 
+#ifndef TS_BOARD_ONLY
 // ---------------- weights ----------------
 typedef struct { float *data; int n; int shape[8]; int rank; } Var;
 
@@ -912,3 +913,4 @@ int main(int argc, char **argv) {
   if (margin >= 0 && moves) fprintf(stderr, "root placements searched per move: %f\n", (double)rootSearched / moves);
   return 0;
 }
+#endif

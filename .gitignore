@@ -1,1 +1,4 @@
 ts
+learn
+*.ckpt
+*.ckpt.tmp

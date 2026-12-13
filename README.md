@@ -58,3 +58,44 @@ positions = np.fromfile("games/1000/1000000.bin", record)
 
 `ts label` prints one board's two- and three-piece targets. On three boards they agree with the port's `lookTargets`
 and `deepLook` to the last printed digit.
+
+## Paired rollout experiment
+
+`learn.c` trains a small greedy player from empty boards, random hidden weights and zero initial predictions.
+It shares the native rules and piece generator with ts.c. It needs neither the v10 weights nor a labelled dataset.
+
+```sh
+gcc -O3 -march=native -fopenmp learn.c -lm -o learn
+export OMP_NUM_THREADS=4
+./check-learn.sh
+./learn new run.ckpt 120 1 8 1       # stop at update 120, seed 1, depth 8, one stream per pair
+./learn resume run.ckpt 220          # absolute update number
+./learn eval run.ckpt 1 1000         # first game seed and count
+```
+
+Output columns are update, mean score, mean lines, mean tetrises and fraction reaching 130 lines.
+Training reports seeds 1001–1100 every five updates and at the start and end. Set LEARN_TRACE=1
+for the selected step and selection score on stderr. Each update atomically replaces the checkpoint,
+including Adam moments, active boards and random streams. Use trusted local files with the same build,
+one writer per path. Copy the file at milestones to retain older models. An interrupted update can be
+repeated from the last checkpoint. Different CPU vector widths can change the training trajectory.
+
+### One update
+
+1. Advance 128 ongoing games by 16 decisions each. Compare the greedy placement with the runner-up or a
+   random alternative, equally often in expectation. Play the alternative 4% of the time.
+2. For each pair draw a shared future piece sequence. Play both continuations greedily with the frozen
+   network. A target is the points collected after the root placement plus the predicted value at the
+   horizon, zero continuation at game end. Average over streams if using more than one. Immediate
+   placement points are added explicitly at decision time and cancel from the prediction error.
+3. Fit four passes over this batch. For residuals u and v in thousands of points the loss is
+   (u − v)² + 0.05(u² + v²). The network is a 32-unit leaky ReLU layer and a linear output over
+   hand-designed board features. The feature set is a substantial prior. No survival reward, artificial
+   starting boards, staged curriculum or pretrained policy is used.
+4. Compare the full update, halfway weights and unchanged weights on the same 48 new games. Continue
+   with the highest mean, preferring smaller steps on ties. Optimizer moments and games always advance.
+   This is noisy selection, so the independent monitoring score can still drop.
+
+For a longer experiment, run separate seeds and compare the same fixed milestones. Use the same depth
+and sample count throughout each run. Reserve fresh seeds for final evaluation. Greedy score is the
+metric here, so compare against other greedy players. The trainer does not change the generator service.
