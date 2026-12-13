@@ -129,20 +129,43 @@ static int rankMoves(Board *c, int n, int *second) {
   return k;
 }
 
-static void advance(Board *b, int p) {
+typedef struct {
+  int points, lines, tetrises, at129, canFinish, skipped, entryScore;
+  float prediction;
+} Result;
+
+// At one line left, even the best possible continuation earns at most 1200.
+// Sample once at first entry so long stalls do not dominate the mean.
+static void advance(Board *b, int piece, Result *r) {
+  if (r && b->linesCleared == 129 && !r->at129) {
+    r->at129 = 1;
+    r->prediction = value(b);
+    r->entryScore = b->score;
+  }
   Board cs[MAXC];
-  int n = choices(b, p, cs), j;
-  if (!n)
+  int n = choices(b, piece, cs), second;
+  if (!n) {
     b->finished = 1;
-  else
-    *b = cs[rankMoves(cs, n, &j)];
+    return;
+  }
+  int k = rankMoves(cs, n, &second);
+  if (r && b->linesCleared == 129) {
+    for (int j = 0; j < n; j++) {
+      if (cs[j].linesCleared >= 130) {
+        r->canFinish++;
+        r->skipped += cs[k].linesCleared < 130;
+        break;
+      }
+    }
+  }
+  *b = cs[k];
 }
 
 static double simulate(Board b, Pieces rng, int depth) {
   int start = b.score;
   Cache c;
   for (int i = 0; i < depth && !b.finished; i++)
-    advance(&b, nextPiece(&rng));
+    advance(&b, nextPiece(&rng), NULL);
   return b.score - start + 1000 * forward(&b, &s.target, &slow, &c);
 }
 // Half the challengers are runners-up, half uniform alternatives. Pair the
@@ -199,9 +222,13 @@ static void kernelGradient(Net *g, const Table *dt) {
     }
 }
 
+enum Loss { Paired, Equal, Absolute };
+
 // Three passes on fixed targets, then one moving-average update. No evaluation
 // games influence the weights. Rollout moves always use the online network.
-static void fit(void) {
+// For errors u,v the loss (up to a common factor) is
+// pairWeight * (u-v)^2 + weight * (u^2 + v^2). Keep sampling identical.
+static void fit(enum Loss loss) {
   for (int epoch = 0; epoch < 3; epoch++)
     for (int start = 0; start < B; start += 64) {
       Net g = {0};
@@ -211,8 +238,10 @@ static void fit(void) {
         Cache a, b;
         float u = forward(&p->a, &s.net, &online, &a) - p->u * .001;
         float v = forward(&p->b, &s.net, &online, &b) - p->v * .001;
-        back(&p->a, &a, u - v + .05f * u, &g, &dt);
-        back(&p->b, &b, v - u + .05f * v, &g, &dt);
+        float weight = loss == Paired ? .05f : 1.f;
+        float diff = loss == Absolute ? 0.f : u - v;
+        back(&p->a, &a, diff + weight * u, &g, &dt);
+        back(&p->b, &b, -diff + weight * v, &g, &dt);
       }
       kernelGradient(&g, &dt);
 #define UPDATE(x) step(&s.net.x, &s.m.x, &s.v.x, g.x)
@@ -238,7 +267,12 @@ static void fit(void) {
   build(&s.target, &slow);
 }
 // Mean predicted final score at each depth. Retain completed games at final score.
-static void evaluate(int start, int n) {
+static void evaluate(int start, int n, FILE *games) {
+  Result *results = games ? calloc(n, sizeof *results) : NULL;
+  if (games && !results) {
+    perror("game results");
+    exit(1);
+  }
   double score = 0, lines = 0, tets = 0, done = 0, stuck = 0, totals[384] = {0};
 #pragma omp parallel for schedule(dynamic) reduction(+ : score, lines, tets, done, stuck, totals[ : 384])
   for (int i = 0; i < n; i++) {
@@ -246,14 +280,27 @@ static void evaluate(int start, int n) {
     Board b = {.linesMax = 130};
     for (int d = 0; d < 384; d++) {
       if (!b.finished)
-        advance(&b, nextPiece(&p));
+        advance(&b, nextPiece(&p), games ? results + i : NULL);
       totals[d] += b.score + value(&b);
+    }
+    if (games) {
+      results[i].points = b.score;
+      results[i].lines = b.linesCleared;
+      results[i].tetrises = b.tetrises;
     }
     score += b.score;
     lines += b.linesCleared;
     tets += b.tetrises;
     done += b.linesCleared >= 130;
     stuck += b.linesCleared == 125;
+  }
+  if (games) {
+    for (int i = 0; i < n; i++) {
+      Result r = results[i];
+      fprintf(games, "%d %d %d %d %d %d %d %.3f %d\n", start + i, r.points, r.lines, r.tetrises, r.at129,
+              r.canFinish, r.skipped, r.prediction, r.at129 ? r.points - r.entryScore : 0);
+    }
+    free(results);
   }
   double err = 0;
   for (int d = 0; d < 384; d++)
@@ -300,7 +347,14 @@ int main(int argc, char **argv) {
   if (argc == 5 && !strcmp(argv[1], "eval")) {
     load(argv[2]);
     build(&s.net, &online);
-    evaluate(number(argv[3], 2000000000), number(argv[4], 10000000));
+    int start = number(argv[3], 2000000000), n = number(argv[4], 10000000);
+    const char *path = getenv("CNN_GAMES");
+    FILE *games = path ? fopen(path, "wx") : NULL;
+    if (path && !games)
+      fail("cannot create CNN_GAMES file");
+    evaluate(start, n, games);
+    if (games && (ferror(games) || fclose(games)))
+      fail("cannot write game results");
     return 0;
   }
   if (argc == 7 && !strcmp(argv[1], "new")) {
@@ -326,20 +380,28 @@ int main(int argc, char **argv) {
     load(argv[2]);
   else
     fail("cnn new FILE UNTIL SEED MEAN_DEPTH SAMPLES | resume FILE UNTIL | eval FILE FIRST COUNT");
+  enum Loss loss = Paired;
+  const char *mode = getenv("CNN_LOSS");
+  if (mode && !strcmp(mode, "equal"))
+    loss = Equal;
+  else if (mode && !strcmp(mode, "absolute"))
+    loss = Absolute;
+  else if (mode && strcmp(mode, "paired"))
+    fail("CNN_LOSS must be paired, equal or absolute");
   int until = number(argv[3], 10000000);
   if (until <= s.iter)
     fail("UNTIL must exceed current iteration");
   build(&s.net, &online);
   build(&s.target, &slow);
-  evaluate(1001, 50);
+  evaluate(1001, 50, NULL);
   while (s.iter < until) {
 #pragma omp parallel for schedule(dynamic)
     for (int i = 0; i < A; i++)
       collect(i);
-    fit();
+    fit(loss);
     s.iter++;
     save(argv[2]);
     if (s.iter % 10 == 0 || s.iter == until)
-      evaluate(1001, 50);
+      evaluate(1001, 50, NULL);
   }
 }

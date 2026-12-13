@@ -207,3 +207,38 @@ if you want to retain earlier versions.
 
 An update here uses a quarter as many pairs as the earlier feature model. Matching update numbers
 between these experiments does not match compute or training volume.
+
+### CNN loss comparison
+
+Use `CNN_LOSS` on **both** new and resume. The option is per invocation and is not stored in
+the checkpoint. Keep the same seed, mean depth and sample count when comparing objectives.
+Every mode generates the same kinds of pairs and bootstraps with the moving-average network.
+Here u and v are the two errors against those rollout targets, in thousands of points.
+
+| CNN_LOSS | Loss | Weight on half-difference vs mean error |
+|---|---|---:|
+| paired (default) | (u − v)² + 0.05(u² + v²) | 41 to 1 |
+| equal | (u − v)² + (u² + v²) | 3 to 1 |
+| absolute | u² + v² | 1 to 1 |
+
+The last column follows by substituting u = m + d and v = m − d. Absolute here means fitting
+the individual values with squared error. No mode uses supervised returns from completed games.
+
+```sh
+export OMP_NUM_THREADS=2
+for mode in paired equal absolute; do
+  for seed in 1 2; do
+    run=$mode$seed
+    CNN_LOSS=$mode ./cnn new "$run.ckpt" 600 "$seed" 16 1 > "$run.log"
+    CNN_GAMES="$run.games" CNN_DEPTH=1 ./cnn eval "$run.ckpt" 50001 1000 2>"$run.depth"
+  done
+done
+```
+
+For eval, CNN_GAMES names a new file with one space-separated record per game in seed order.
+Columns are seed, score, lines, tetrises, reached 129 with play continuing (0/1), number of
+decisions at 129 where a clear was available, how often it was declined, predicted remaining
+points on first reaching 129 and actual points thereafter. The last two are zero placeholders
+when the flag is zero. Compare each game's prediction just once. A player that stays at 129
+for a long time should not dominate the mean. Waiting for a larger clear can be rational.
+A prediction above 1,200 at 129 is impossible under these rules.
