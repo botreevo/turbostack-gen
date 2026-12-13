@@ -99,3 +99,37 @@ repeated from the last checkpoint. Different CPU vector widths can change the tr
 For a longer experiment, run separate seeds and compare the same fixed milestones. Use the same depth
 and sample count throughout each run. Reserve fresh seeds for final evaluation. Greedy score is the
 metric here, so compare against other greedy players. The trainer does not change the generator service.
+
+### Fixed-policy score calibration
+
+The training network ranks moves. Its raw output can systematically understate or overstate expected
+score. At a checkpoint, freeze that player and fit a separate predictor for the score it will achieve.
+
+```sh
+./learn calibrate run.ckpt run.score 2000000 4000
+./learn depth run.ckpt run.score 50001 2000 > depth.txt
+```
+
+Both take a first seed and game count. Keep the two game sets disjoint. Use a new score filename each
+time. The local, same-build model is bound to the exact policy weights. Refit after policy changes.
+Calibration plays extra games only at requested checkpoints. It leaves the trainer, its rollout
+bootstrap and move selection untouched.
+
+The two ridge regressions predict remaining points using board features, the player's raw value,
+interactions with lines remaining and a piecewise linear function of lines remaining. Both fit actual
+returns every fourth placement, starting at move one. The second adds a penalty every eight pieces
+on the squared difference between the mean predicted final score then and at move one. This tests
+consistency in expectation without forcing individual games to ignore good or bad draws.
+
+Each output row reports depth after move one, then mean predicted final score using the raw player,
+returns alone, and returns with the consistency penalty, followed by the actual mean. Finished games
+stay in the average with their actual score. This diagnostic measures marginal bias under one policy.
+It cannot establish calibration for every starting board or for a different search policy.
+
+At update 220 with seeds 1 and 2, depth 8 and one sequence per pair, the commands above gave these
+RMS errors of depth-wise means over depths 0–383, in points. These are not individual game errors.
+
+| Training seed | Raw | Returns | Returns + consistency |
+|---|---:|---:|---:|
+| 1 | 1,969 | 77 | 70 |
+| 2 | 1,853 | 61 | 58 |

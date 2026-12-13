@@ -252,8 +252,15 @@ static void load(const char *path) {
       s.iter < 0 || s.iter > 10000000 || s.depth < 1 || s.depth > 256 || s.reps < 1 || s.reps > 256)
     fail("missing or incompatible checkpoint");
 }
+#include "score.h"
+
 int main(int argc, char **argv) {
   initTables();
+  if (argc == 6 && (!strcmp(argv[1], "calibrate") || !strcmp(argv[1], "depth"))) {
+    load(argv[2]);
+    scoreRun(number(argv[4], 2000000000), number(argv[5], 10000000), argv[3], !strcmp(argv[1], "calibrate"));
+    return 0;
+  }
   if (argc == 5 && !strcmp(argv[1], "eval")) {
     load(argv[2]);
     evaluate(number(argv[3], 2000000000), number(argv[4], 10000000), 1);
@@ -277,7 +284,7 @@ int main(int argc, char **argv) {
   } else if (argc == 4 && !strcmp(argv[1], "resume"))
     load(argv[2]);
   else
-    fail("learn new FILE UNTIL SEED DEPTH SAMPLES | resume FILE UNTIL | eval FILE FIRST COUNT");
+    fail("learn new FILE UNTIL SEED DEPTH SAMPLES | resume FILE UNTIL | eval FILE FIRST COUNT | calibrate/depth FILE MODEL FIRST COUNT");
   int until = number(argv[3], 10000000);
   if (until <= s.iter)
     fail("UNTIL must exceed current iteration");

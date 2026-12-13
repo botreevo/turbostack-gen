@@ -17,3 +17,13 @@ if ./learn new split 4 1 2 2 2>/dev/null; then exit 1; fi
 echo incomplete >bad
 if ./learn resume bad 4 2>/dev/null; then exit 1; fi
 echo "ok: checkpoint, restart and thread determinism"
+./learn calibrate full policy.score 2000000 32
+OMP_NUM_THREADS=1 ./learn calibrate split again.score 2000000 32
+cmp policy.score again.score
+./learn depth full policy.score 1 10 >depths
+actual=$(./learn eval full 1 10 | awk '{print $2}')
+awk -v actual="$actual" 'NR>1 && ($1 != NR-2 || $5 != actual) {exit 1}
+  END {if (NR != 385 || $2 != actual || $3 != actual || $4 != actual) exit 1}' depths
+./learn new other 1 2 2 2
+if ./learn depth other policy.score 1 10 2>/dev/null; then exit 1; fi
+echo "ok: score model, policy binding and terminal depth"

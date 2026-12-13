@@ -2,3 +2,4 @@ ts
 learn
 *.ckpt
 *.ckpt.tmp
+*.score
