@@ -242,3 +242,23 @@ points on first reaching 129 and actual points thereafter. The last two are zero
 when the flag is zero. Compare each game's prediction just once. A player that stays at 129
 for a long time should not dominate the mean. Waiting for a larger clear can be rational.
 A prediction above 1,200 at 129 is impossible under these rules.
+
+### Smooth remaining-line inputs
+
+Compile with `-DCNN_RBF` to add 14 overlapping Gaussian radial basis functions to the scalar
+lines-remaining input. For L lines left, set z = 13 log(1 + L) / log(131). Input j is
+exp(−(z − j)² / 2) for j = 0 through 13. Log spacing gives more resolution near the end.
+The basis is tabulated once for all legal line counts. No output bound or reward shaping is used.
+The additional 224 connections start at zero, so the 1,232 shared parameters have the same
+initialization as the original model. The resulting 1,456-parameter network has a distinct
+checkpoint format. Use the matching executable to resume or evaluate.
+
+```sh
+gcc -O3 -march=native -fopenmp -DCNN_RBF cnn.c -lm -o cnn-rbf
+export OMP_NUM_THREADS=2 CNN_LOSS=absolute
+./cnn-rbf new smooth.ckpt 600 1 16 1
+CNN_GAMES=smooth.games CNN_DEPTH=1 ./cnn-rbf eval smooth.ckpt 50001 1000 2>smooth.depth
+```
+
+Repeat with training seed 2 and different filenames. For the control, omit the compile-time flag
+and keep CNN_LOSS=absolute. The comparison changes both the input encoding and parameter count.

@@ -4,3 +4,4 @@ learn
 *.ckpt.tmp
 *.score
 cnn
+cnn-rbf

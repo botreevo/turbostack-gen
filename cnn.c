@@ -4,7 +4,27 @@
 #include <omp.h>
 #include <unistd.h>
 
-enum { H = 16, F = 4 * H + 2, A = 64, B = 512, Patterns = 512 };
+// Optional smooth encoding alongside the original scalar. Log spacing gives
+// finer resolution near game end. One centre spacing per standard deviation.
+#ifdef CNN_RBF
+enum { Extra = 14 };
+#define MAGIC 0x434e4e32
+static float basis[131][Extra];
+static void initBasis(void) {
+  for (int left = 0; left <= 130; left++) {
+    double position = (Extra - 1) * log1p(left) / log1p(130);
+    for (int j = 0; j < Extra; j++) {
+      double d = position - j;
+      basis[left][j] = exp(-.5 * d * d);
+    }
+  }
+}
+#else
+enum { Extra = 0 };
+#define MAGIC 0x434e4e31
+#endif
+
+enum { H = 16, F = 4 * H + 2 + Extra, A = 64, B = 512, Patterns = 512 };
 typedef struct {
   float kernel[10][H], dense[F][H], out[H];
 } Net;
@@ -65,7 +85,11 @@ static float forward(const Board *b, const Net *net, const Table *table, Cache *
   }
   for (int i = 0; i < 4 * H; i++)
     c->x[i] *= .1f;
-  c->x[F - 2] = linesRemaining(b) / 130.f;
+  int left = linesRemaining(b);
+#ifdef CNN_RBF
+  memcpy(c->x + 4 * H, basis[left], sizeof basis[left]);
+#endif
+  c->x[F - 2] = left / 130.f;
   c->x[F - 1] = 1;
   for (int i = 0; i < F; i++) {
 #pragma omp simd
@@ -313,7 +337,6 @@ static void evaluate(int start, int n, FILE *games) {
   fflush(stdout);
 }
 // Local same-build snapshots. Save optimizer, active games and RNGs as well as weights.
-#define MAGIC 0x434e4e31
 static void fail(const char *msg) {
   fprintf(stderr, "%s\n", msg);
   exit(1);
@@ -344,6 +367,9 @@ static void load(const char *path) {
 }
 int main(int argc, char **argv) {
   initTables();
+#ifdef CNN_RBF
+  initBasis();
+#endif
   if (argc == 5 && !strcmp(argv[1], "eval")) {
     load(argv[2]);
     build(&s.net, &online);
@@ -372,8 +398,11 @@ int main(int argc, char **argv) {
     for (int j = 0; j < H; j++) {
       for (int i = 0; i < 10; i++)
         s.net.kernel[i][j] = .7 * (uniform(&init) - .5);
+      // Zero the new connections so shared parameters and initial predictions
+      // match the scalar-only run, including its RNG sequence.
       for (int i = 0; i < F; i++)
-        s.net.dense[i][j] = .3 * (uniform(&init) - .5);
+        if (i < 4 * H || i >= F - 2)
+          s.net.dense[i][j] = .3 * (uniform(&init) - .5);
     }
     s.target = s.net;
   } else if (argc == 4 && !strcmp(argv[1], "resume"))
