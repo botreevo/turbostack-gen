@@ -164,3 +164,46 @@ experimental modes incur extra compute and use disjoint seeds for completed retu
 To inspect the final dual critic, run calibrate with first seed 1100000000 + 64 times the final update
 and count 64. This is the critic that would be used in the next update. Compare the calibrated column
 of depth for that critic and the raw column for the neural network.
+
+## Continuous raw-board CNN
+
+The separate `cnn.c` experiment trains one scalar from random hidden weights and a zero readout.
+The only inputs are occupancy and the fraction of lines remaining. Games start empty. Each update is
+accepted unconditionally. There is no external data, artificial reward, model selection or training schedule.
+
+```sh
+gcc -O3 -march=native -fopenmp cnn.c -lm -o cnn
+export OMP_NUM_THREADS=4
+./check-cnn.sh
+./cnn new seed1.ckpt 150 1 16 1   # stop at update 150, seed 1, mean depth 16, one stream per pair
+./cnn resume seed1.ckpt 400
+CNN_DEPTH=1 ./cnn eval seed1.ckpt 50001 1000 2>depth.txt
+```
+
+Each row gives update, mean score, lines, tetrises, completion fraction, fraction ending at exactly
+125 lines, opening bias and RMS error across depth means. The last two are points. Positive bias
+means overprediction. `CNN_DEPTH` adds update, depth after move one, predicted final score and
+actual score to stderr, all averaged across the same games including those already finished.
+Evaluation uses greedy play and online estimates throughout. Training monitors games 1001–1050.
+Checkpoints include both weight sets, Adam moments, active boards and RNG states. Use local trusted
+files and the same build. These checkpoints are specific to the CNN. Copy them before resuming
+if you want to retain earlier versions.
+
+### Implementation
+
+* Sixteen learned 3×3 filters run over the board with solid wall and floor padding. Cache the 512
+  binary patch responses and accumulate gradients by patch. Pool each channel over four bands of
+  five rows, concatenate remaining lines, then use a 16-unit dense layer and scalar readout.
+  Both hidden layers use leaky ReLU. Pooling discards the locations of patterns within each band.
+* Advance 64 persistent games by eight decisions each. Pair the best move with the runner-up or
+  a uniform alternative with equal probability. Take the alternative 4% of the time.
+* Each sample uses one shared piece stream and a shared geometric horizon on 1, 2, … with stop
+  probability 1/mean. The 384-piece cap exceeds the longest possible game. Both continuations use
+  the online player. The target is points earned after placement plus the moving-average network
+  at the horizon, with zero future value at termination.
+* As in paired training, fit (u − v)² + 0.05(u² + v²) for the two prediction errors in thousands of
+  points. Use three passes over 512 pairs in batches of 64. After fitting, move the target weights
+  10% toward the online weights. Only the online weights are optimized directly.
+
+An update here uses a quarter as many pairs as the earlier feature model. Matching update numbers
+between these experiments does not match compute or training volume.
