@@ -133,3 +133,34 @@ RMS errors of depth-wise means over depths 0–383, in points. These are not ind
 |---|---:|---:|---:|
 | 1 | 1,969 | 77 | 70 |
 | 2 | 1,853 | 61 | 58 |
+
+### Training against completed games
+
+Set LEARN_OBJECTIVE for each new or resume command. It is deliberately separate from the checkpoint
+so different objectives can start with identical weights, optimizer moments, games and random streams.
+Omitting it selects the original paired objective.
+
+* `paired` uses the playing network for move ranking and rollout endpoints.
+* `single` adds supervised returns to the same scalar. Each update plays 64 complete greedy games
+  before fitting. Each minibatch takes one position per game, cycling through 32 stages. With paired
+  rollout errors u and v and completed-game error e, the loss is
+  (u − v)² + 0.05(u² + v² + e²). All three errors are in thousands of points.
+* `dual` plays the same 64 game seeds, fits the depth-regularized regression described above from scratch
+  and uses it at rollout endpoints only. The neural network still plays the games. The critic is rebuilt
+  every update and needs no checkpoint. Its small training set makes it noisier than the 4,000-game fit.
+
+For a controlled continuation from update 220, copy the same checkpoint three times in a fresh directory.
+
+```sh
+for mode in paired single dual; do
+  cp run.ckpt "$mode.ckpt"
+  LEARN_OBJECTIVE=$mode ./learn resume "$mode.ckpt" 260
+  ./learn eval "$mode.ckpt" 50001 1000
+done
+```
+
+The training modes share the same 48-game step selection rule. It rewards gameplay only. The two
+experimental modes incur extra compute and use disjoint seeds for completed returns and step selection.
+To inspect the final dual critic, run calibrate with first seed 1100000000 + 64 times the final update
+and count 64. This is the critic that would be used in the next update. Compare the calibrated column
+of depth for that critic and the raw column for the neural network.

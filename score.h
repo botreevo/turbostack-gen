@@ -1,7 +1,7 @@
 // Estimate the frozen greedy policy's return. Never feed this prediction back
 // into rankMoves: changing the policy would change the quantity being fitted.
 // 129 cleared lines and 15 occupied rows bound nonterminal play at 360 pieces.
-enum { Horizon = 384, Width = 2 * F + 1 + 9, Block = 32 };
+enum { Width = 2 * F + 1 + 9, Block = 32 };
 typedef struct {
   double x[Width], points;
 } Sample;
@@ -21,6 +21,14 @@ static Sample observe(const Board *b) {
   for (int j = 1; j <= 9; j++)
     a.x[2 * F + j] = fmax(0, left - j * .1);
   return a;
+}
+
+static double critic[Width];
+static double calibratedValue(const Board *b) {
+  Sample a = observe(b);
+  double v = 0;
+  for (int j = 0; j < Width; j++) v += a.x[j] * critic[j];
+  return 1000 * v;
 }
 
 static void addObservation(Fit *fit, Sample a, double weight) {
@@ -56,8 +64,10 @@ static void solve(Fit fit, double *w) {
 typedef struct {
   double raw, returns, calibrated, actual;
 } Summary;
+// Training with a null path refreshes the in-memory rollout critic.
 static void scoreRun(int first, int count, const char *path, int train) {
-  static Sample games[Block][Horizon], mean[Horizon];
+  static Sample games[Block][Horizon];
+  Sample mean[Horizon] = {0};
   Fit fit = {0};
   double w[2][Width];
   Summary totals[Horizon] = {0};
@@ -116,6 +126,10 @@ static void scoreRun(int first, int count, const char *path, int train) {
       addObservation(&fit, delta, 10. * count);
     }
     solve(fit, w[1]);
+    if (!path) {
+      memcpy(critic, w[1], sizeof critic);
+      return;
+    }
     FILE *f = fopen(path, "wbx");
     if (!f || fwrite(&s.net, sizeof s.net, 1, f) != 1 || fwrite(w, sizeof w, 1, f) != 1 || fclose(f))
       fail("cannot create score model");

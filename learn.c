@@ -129,12 +129,20 @@ static void advance(Board *b, int p) {
     *b = cs[rankMoves(cs, n, &j)];
 }
 
+// Optional training objectives, chosen independently of the checkpoint.
+enum { Paired, Single, Dual };
+enum { Horizon = 384, ReturnGames = 64 };
+static int objective;
+static double calibratedValue(const Board *b);
+static X anchors[B];
+static float returns[B];
+
 // Remaining score from an afterstate. The root clear is already known to the player.
 static double simulate(Board b, Pieces rng) {
   int start = b.score;
   for (int i = 0; i < s.depth && !b.finished; i++)
     advance(&b, nextPiece(&rng));
-  return b.score - start + value(features(&b));
+  return b.score - start + (objective == Dual ? calibratedValue(&b) : value(features(&b)));
 }
 
 // Half the challengers are runners-up, half uniform alternatives. Pair the
@@ -179,6 +187,28 @@ static void back(Net *g, X x, float *h, float e) {
       g->w[i][j] += x.x[i] * h[j];
 }
 
+// Sample one afterstate per stratum from each complete greedy trajectory.
+// Each minibatch sees 64 independent games, with staggered stages of play.
+static void anchorGame(int i, int first) {
+  Pieces p = {first + i};
+  Board b = {.linesMax = 130};
+  X x[Horizon];
+  int score[Horizon], n = 0;
+  while (!b.finished) {
+    advance(&b, nextPiece(&p));
+    if (!b.finished) {
+      x[n] = features(&b);
+      score[n++] = b.score;
+    }
+  }
+  for (int j = 0; j < B / ReturnGames; j++) {
+    int k = ReturnGames * j + i;
+    int t = ((j + i) % (B / ReturnGames)) * n / (B / ReturnGames);
+    anchors[k] = x[t];
+    returns[k] = .001f * (b.score - score[t]);
+  }
+}
+
 // Adam without bias correction on squared differences of prediction errors plus 5% individual error.
 // All targets come from the same frozen network before the first update.
 static void fit(void) {
@@ -191,6 +221,10 @@ static void fit(void) {
         float u = forward(p.a, a) - p.u * .001, v = forward(p.b, b) - p.v * .001;
         back(&g, p.a, a, u - v + .05f * u);
         back(&g, p.b, b, v - u + .05f * v);
+        if (objective == Single) {
+          float error = forward(anchors[i], a) - returns[i];
+          back(&g, anchors[i], a, .05f * error);
+        }
       }
       for (int i = 0; i <= F; i++)
         for (int j = 0; j < H; j++) {
@@ -288,8 +322,23 @@ int main(int argc, char **argv) {
   int until = number(argv[3], 10000000);
   if (until <= s.iter)
     fail("UNTIL must exceed current iteration");
+  const char *mode = getenv("LEARN_OBJECTIVE");
+  if (mode && !strcmp(mode, "single"))
+    objective = Single;
+  else if (mode && !strcmp(mode, "dual"))
+    objective = Dual;
+  else if (mode && strcmp(mode, "paired"))
+    fail("unknown LEARN_OBJECTIVE");
   evaluate(1001, 100, 1);
   while (s.iter < until) {
+    int first = 1100000000 + ReturnGames * s.iter;
+    if (objective == Single) {
+#pragma omp parallel for schedule(dynamic)
+      for (int i = 0; i < ReturnGames; i++)
+        anchorGame(i, first);
+    } else if (objective == Dual) {
+      scoreRun(first, ReturnGames, NULL, 1);
+    }
 #pragma omp parallel for schedule(dynamic)
     for (int a = 0; a < A; a++)
       collect(a);

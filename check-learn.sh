@@ -27,3 +27,13 @@ awk -v actual="$actual" 'NR>1 && ($1 != NR-2 || $5 != actual) {exit 1}
 ./learn new other 1 2 2 2
 if ./learn depth other policy.score 1 10 2>/dev/null; then exit 1; fi
 echo "ok: score model, policy binding and terminal depth"
+for mode in single dual; do
+  export LEARN_OBJECTIVE=$mode
+  ./learn new "$mode" 2 1 2 1
+  OMP_NUM_THREADS=1 ./learn new first 1 1 2 1
+  ./learn resume first 2
+  cmp "$mode" first
+  rm first
+done
+if LEARN_OBJECTIVE=typo ./learn resume full 4 2>/dev/null; then exit 1; fi
+echo "ok: both return objectives resume deterministically"
