@@ -392,6 +392,9 @@ Variants that did worse:
   tells the network that placements it never plays are bad. With the siblings, 10 passes kept 3,303.
 - **A two-piece teacher on 12% of moves** (`AZ_DEEP=0.12 AZ_SHALLOW=0.3`, continuing from generation 10) stayed at
   28,000–28,400 on the monitor seeds for five generations.
+- **The two-piece search playing and teaching every move** (`AZ_DEEP=1`, 100 games a generation, about 11 minutes
+  each, continuing from generation 10) scored 27,663, 27,772, 28,491 and 28,244 on the monitor seeds in four
+  generations. Generation 10 itself scored 28,568. The held-out error against that teacher stayed at about 0.021.
 
 Rollout search makes a poor teacher here. As a player on seeds 1–40, where v10 scores 29,361 one piece ahead and
 29,889 two pieces ahead, `roll=49,6,2b` scores 29,272 and `roll=49,12,2b` 26,627. A greedy head-1 rollout plays
