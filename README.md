@@ -12,6 +12,7 @@ The port plays in wac at about 170 ms a move. This plays the same games about 50
 ./ts play weights/v10.weights 1 200                          # v10, one piece ahead: seed score positions lines tetrises
 ./ts play weights/v10.weights 1 200 spatial=spatial.weights  # with #4's correction
 ./ts play weights/v10.weights 1 200 deep=2                   # two pieces ahead (deepLook 3:2)
+./ts play weights/v10.weights 1 200 ply=3                    # three pieces ahead, expectimax (below)
 ./ts play weights/v10.weights 1 200 roll=49,6,2b             # stochastic search: 49 rollouts 6 pieces deep
 TS=./ts WEIGHTS=weights/v10.weights DATA=out ./run.sh        # generate forever into out/
 ```

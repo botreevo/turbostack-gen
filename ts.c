@@ -6,6 +6,7 @@
 //     margin=M      only candidates within M points of the best are searched (voltrevo/turbostack#2)
 //     spatial=F     the residual CNN correction from voltrevo/turbostack#4
 //     deep=K2       two pieces ahead (`deepLook` 3:K2)
+//     ply=P         P pieces ahead, shortlisting the K2 (deep=K2, default 2) best by head 0 before the last piece
 //     roll=N,D[,S]  stochastic search: each candidate valued by N rollouts D pieces deep, the first S pieces enumerated
 //                   (default 1; N a multiple of 7^S), placed greedily by head 1; add `b` to balance later depths
 //     exact         the networks summed in the wac port's order, rather than the faster vector code
@@ -642,6 +643,31 @@ static void rolloutValues(Board *cs, int k, const int *top, float *out) {
   }
 }
 
+// Expectimax `plies` pieces ahead of an unfinished board c, as a final-score estimate: the mean over the next piece of
+// its best placement. One piece ahead every placement is valued by head 1 (onePiece); further out only the `deep`
+// best by head 0 are searched (default 2), so plies=2 is deep=K2. Unplaceable pieces count as the game ending.
+static int plies = 0;
+static float expectAhead(const Board *c, int d) {
+  if (d <= 1) return onePiece(c, NULL, NULL, NULL);
+  double total = 0;
+  Board cs[MAXC];
+  for (int p = 0; p < 7; p++) {
+    int n = choices(c, p, cs);
+    if (n == 0) { total += (double)c->score; continue; }
+    float v[MAXC]; int top[MAXC];
+    for (int i = 0; i < n; i++) v[i] = finalScore(&cs[i], 0);
+    int k = topk(v, n, deep ? deep : 2, top);
+    float best = -1.0e30f;
+    for (int t = 0; t < k; t++) {
+      Board *x = &cs[top[t]];
+      float q = x->finished ? (float)x->score : expectAhead(x, d - 1);
+      if (q > best) best = q;
+    }
+    total += (double)best;
+  }
+  return (float)(total / 7.0);
+}
+
 // Pick a move among cs[0..n).
 static int choose(Board *cs, int n) {
   float v[MAXC];
@@ -668,6 +694,10 @@ static int choose(Board *cs, int n) {
   }
   for (int t = 0; t < k; t++) {
     Board *c = &cs[top[t]];
+    if (plies) {
+      out[top[t]] = c->finished ? (float)c->score : expectAhead(c, plies);
+      continue;
+    }
     if (deep) {
       out[top[t]] = c->finished ? (float)c->score : (float)((double)c->score + (double)lookTarget(c, deep));
       continue;
@@ -890,6 +920,7 @@ int main(int argc, char **argv) {
     if (!strncmp(argv[i], "look=", 5)) look = atoi(argv[i] + 5);
     else if (!strncmp(argv[i], "margin=", 7)) margin = atoi(argv[i] + 7);
     else if (!strncmp(argv[i], "deep=", 5)) deep = atoi(argv[i] + 5);
+    else if (!strncmp(argv[i], "ply=", 4)) plies = atoi(argv[i] + 4);
     else if (!strncmp(argv[i], "spatial=", 8)) { if (!loadWeights(argv[i] + 8, S, 22)) return 1; haveSpatial = 1; }
     else if (!strncmp(argv[i], "gen=", 4)) genDir = argv[i] + 4;
     else if (!strcmp(argv[i], "fast")) useFast = 1;
