@@ -113,9 +113,9 @@ static Board after(const Board *src, int grid, int row, int col) {
 }
 
 #define MAXC 128
-// Every board `piece` makes from `b`, in the original's order. Returns the count.
-static int choices(const Board *b, int piece, Board *out) {
-  int rest[2 * 200], nr = 0, h[10];
+// Share placement order between policy logits and materialized afterstates.
+static int placements(const Board *b, int piece, int *pg, int *pr, int *pc, int *h) {
+  int rest[2 * 200], nr = 0;
   for (int j = 0; j < 10; j++) {
     uint32_t v = b->cols[j];
     int hh = bitLength(v);
@@ -129,7 +129,7 @@ static int choices(const Board *b, int piece, Board *out) {
     }
   }
   int64_t keys[MAXC];
-  int pg[MAXC], pr[MAXC], pc[MAXC], n = 0;
+  int n = 0;
   for (int r = 0; r < 4; r++) {
     int slot = piece * 4 + r, grid = GRIDS[slot];
     for (int c = 0; c < 4; c++) {
@@ -148,6 +148,13 @@ static int choices(const Board *b, int piece, Board *out) {
       }
     }
   }
+  return n;
+}
+
+// Every board `piece` makes from `b`, in the original's order. Returns the count.
+static int choices(const Board *b, int piece, Board *out) {
+  int pg[MAXC], pr[MAXC], pc[MAXC], h[10];
+  int n = placements(b, piece, pg, pr, pc, h);
   for (int k = 0; k < n; k++) out[k] = after(b, pg[k], pr[k], pc[k]);
   return n;
 }

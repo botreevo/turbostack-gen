@@ -457,3 +457,56 @@ Settings that did no better:
 - **Three pieces ahead.** `ply=3` scored 30,687 on seeds 1–40 (+798 ± 650 over `deep=2`). Over the first 79 seeds
   it scored 29,419: −373 ± 534 against `deep=2` and −616 ± 519 against `deep=4` on the same seeds. I stopped it
   there, at about 4 core-minutes a game. The shortlist of 2 by head 0 at each piece may be what holds it back.
+
+## Small-network search teachers
+
+Compare two teachers with the same policy and value initialization. Both run 500 more
+rounds of 128 games. The two-piece teacher extends the best three greedy moves one
+draw, then searches another draw when the top two are within 175 points. Drop the
+third move if it trails by more than 50 at extension. The three-piece teacher also
+extends to a third draw within 27 points. Intermediate play is greedy, with the
+policy shortlisting three placements at the last draw. Average uniformly over seven
+possible pieces without looking ahead at the actual sequence.
+
+Build on x86-64 Linux with GCC and run each command in a separate terminal, once
+per data directory. Run `./check-search.sh` for a short restart test.
+
+```sh
+gcc -O3 -march=native -fopenmp search/main.c -lm -o /tmp/search-train
+root=$PWD
+export PATH="/tmp:$PATH" OMP_NUM_THREADS=2
+mkdir -p depth2 depth3
+(cd depth2 && "$root/search/run.sh" 2 "$root/weights/search-v1.bin")
+(cd depth3 && "$root/search/run.sh" 3 "$root/weights/search-v1.bin")
+python3 search/summary.py depth2 depth3 > results.csv
+```
+
+The native seed is the width-16 pilot after six rounds on seeds 910001–910768,
+with the smooth seed-2 value initialization. It concatenates the CNN State and
+Learn structs, including both optimizers and the averaged value player. The
+1,456-weight value and 4,896-weight policy continue learning. Both arms start
+with empty replay and use the same new seeds from 910769. Each round uses 512 Adam
+steps of 128 positions sampled uniformly from the latest four rounds available.
+Policy targets are softmax scores at temperature 100 over surviving moves at equal
+depth. Sample squared probabilities for the first 16 placements, then play the
+best. Value targets combine actual points remaining with a weight-100 loss on
+the best versus runner-up score gap after removing immediate rewards. Learning
+rates are 0.0004 for policy and 0.0002 for value. Update the value EMA by 2% per step.
+
+Rerun the same command to resume. Each numbered directory is published by rename.
+Keep the matching binary format, seed and teacher. The latest three replay files
+are required to continue after round four. All models are retained. Round CPU
+seconds include generation and optimization, excluding separate evaluations,
+shell overhead and interrupted attempts. Compare both equal games and equal CPU.
+
+Round 0 and every 20 rounds evaluate seeds 50001–51000 with policy alone (-1),
+greedy value (0), one draw (1) and two draws (2). Every 100 rounds including
+zero also evaluate wide three-draw search on the first 150 seeds (up to three
+intermediate moves within 175 points, root extension margin divided by three).
+The wide evaluation differs from the selective training teacher. The CSV reports
+prediction minus mean score and one- and two-draw changes from the unsearched
+estimate on fixed boards from 100 warm-start games (seeds 890001–890100).
+Standard errors cover game variation only. For paired analysis join the raw
+`eval/d*.games` rows by seed, as parallel completion order varies. Fields are
+seed, score, placements, lines and tetrises. The `fit` row contains round, replay
+positions, policy cross-entropy, value RMSE, starting prediction and gap RMSE.
