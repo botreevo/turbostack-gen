@@ -62,7 +62,7 @@ compile -DCNN_SPATIAL "$tmp/test.c" -o "$tmp/test"
 compile -DCNN_SPATIAL cnn.c -o "$tmp/spatial"
 compile -DCNN_RBF cnn.c -o "$tmp/small"
 export CNN_LOSS=absolute OMP_NUM_THREADS=2
-unset CNN_DEPTH CNN_GAMES
+unset CNN_DEPTH CNN_GAMES CNN_PLAYER
 "$tmp/spatial" new "$tmp/full" 2 1 1 1
 OMP_NUM_THREADS=1 "$tmp/spatial" new "$tmp/split" 1 1 1 1
 "$tmp/spatial" resume "$tmp/split" 2
@@ -71,3 +71,47 @@ if "$tmp/small" eval "$tmp/full" 1 1 2>/dev/null; then exit 1; fi
 "$tmp/small" new "$tmp/control" 1 1 1 1
 if "$tmp/spatial" eval "$tmp/control" 1 1 2>/dev/null; then exit 1; fi
 echo "ok: spatial gradients, restart, threads and checkpoint isolation"
+
+# The player setting applies to all move choices and to eval, never to Adam.
+if CNN_PLAYER=typo "$tmp/spatial" eval "$tmp/full" 1 1 2>/dev/null; then exit 1; fi
+export CNN_PLAYER=ema
+"$tmp/spatial" new "$tmp/ema" 3 1 2 1
+OMP_NUM_THREADS=1 "$tmp/spatial" new "$tmp/part" 1 1 2 1
+"$tmp/spatial" resume "$tmp/part" 3
+cmp "$tmp/ema" "$tmp/part"
+cat >"$tmp/reference.c" <<'C'
+#define main trainer_main
+#include "cnn.c"
+#undef main
+int main(int argc, char **argv) {
+  if (argc != 3) return 1;
+  initTables();
+  initBasis();
+  load(argv[1]);
+  if (!memcmp(&s.net, &s.target, sizeof(Net))) fail("identical checkpoints");
+  build(&s.net, &online);
+  build(&s.target, &slow);
+  Actor start = s.actor[0];
+  emaPlayer = 1;
+  collect(0);
+  Actor end = s.actor[0];
+  Pair expected[B];
+  memcpy(expected, batch, sizeof batch);
+  // Independently reproduce every player decision by replacing the online weights.
+  s.actor[0] = start;
+  s.net = s.target;
+  build(&s.net, &online);
+  save(argv[2]);
+  emaPlayer = 0;
+  collect(0);
+  if (memcmp(&s.actor[0], &end, sizeof end) || memcmp(expected, batch, sizeof batch))
+    fail("EMA collection disagrees with reference");
+}
+C
+compile -DCNN_SPATIAL "$tmp/reference.c" -o "$tmp/reference"
+"$tmp/reference" "$tmp/ema" "$tmp/copy"
+CNN_GAMES="$tmp/a" "$tmp/spatial" eval "$tmp/ema" 50001 20 >"$tmp/ea"
+CNN_PLAYER=online CNN_GAMES="$tmp/b" "$tmp/spatial" eval "$tmp/copy" 50001 20 >"$tmp/eb"
+cmp "$tmp/a" "$tmp/b"
+cmp "$tmp/ea" "$tmp/eb"
+echo "ok: EMA player, rollout targets, evaluation and deterministic resume"
