@@ -411,6 +411,20 @@ Width buys 2%. Both sizes keep improving on their training boards while the held
 network stops generalising before it runs out of capacity in these layers. More boards or better inputs would be
 the next things to try, not wider layers. The convolution's 16 channels are untested.
 
+**Is it short of data?** The same check with more positions: 12.6M from 10,000 games of v10's own search
+(`AZ_EPOCHS=0`, so the network doesn't change), with the last 2.5M held out. All three fits start from v10 at
+width 64 and run 96,000 steps. The held-out error at the start (v10 itself) is 0.0153.
+
+| Training positions | Held out | Training |
+|---:|---:|---:|
+| 1.5M | 0.0102 | 0.0069 |
+| 5M | 0.0095 | 0.0083 |
+| 10M | 0.0095 | 0.0088 |
+
+More data buys 7%, all of it by 5M. That held-out error is about where the main run's networks were, and they played
+no better than v10. So I don't expect this one to either, and didn't spend a self-play run finding out. Lowering the
+error against one-piece search seems to have little to do with playing strength past this point.
+
 Rollout search makes a poor teacher here. As a player on seeds 1–40, where v10 scores 29,361 one piece ahead and
 29,889 two pieces ahead, `roll=49,6,2b` scores 29,272 and `roll=49,12,2b` 26,627. A greedy head-1 rollout plays
 much worse than the search it's meant to judge.
