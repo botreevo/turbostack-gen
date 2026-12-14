@@ -405,6 +405,7 @@ static void load(const char *path) {
       s.iter < 0 || s.iter > 10000000 || s.depth < 1 || s.depth > 256 || s.reps < 1 || s.reps > 256)
     fail("missing or incompatible checkpoint");
 }
+#ifndef CNN_LIBRARY
 int main(int argc, char **argv) {
   const char *player = getenv("CNN_PLAYER");
   if (player && strcmp(player, "online") && strcmp(player, "ema"))
@@ -485,3 +486,4 @@ int main(int argc, char **argv) {
       evaluate(1001, 50, NULL);
   }
 }
+#endif
