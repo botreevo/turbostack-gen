@@ -547,6 +547,8 @@ both stronger and cheaper. Add rows as they're measured.
 | `deep=8` | v10 | 29,517 ± 236 | about 150 | |
 | `ply=3` | v10 | 29,419 on seeds 1–79 only | about 260 | |
 | `deep=4 end=15,3,2` | v10 | 29,576 ± 231 | about 53 | (+45 ± 59 over `deep=4`, paired) |
+| `deep=4 margin=300` | v10 | 29,074 ± 276 | about 24 | (−456 ± 147 under `deep=4`, paired) |
+| `deep=4 margin=150` | v10 | 28,419 ± 350 | about 16 | (−1,112 ± 324 under `deep=4`, paired) |
 
 ### End-game search
 
@@ -554,3 +556,12 @@ both stronger and cheaper. Add rows as they're measured.
 (three pieces ahead for the last 15 lines) scored 29,576 ± 231: level with `deep=4` (+45 ± 59, paired) at nearly
 twice the time. So the late top-outs aren't moves a deeper search would avoid. More likely they're deliberate
 gambles on a last tetris that sometimes fail.
+
+### Pruning the root by head 0
+
+`margin=M` searches only the shortlisted placements within M points of head 0's best, so moves head 0 is sure
+about skip the search. With `deep=4` it saves less than hoped and costs a lot: margin=300 played 137 of 200 games
+identically and still lost 456 ± 147 points (paired) for about a fifth less time, and margin=150 lost 1,112 ± 324
+at about half the time, below plain `deep=2`. Head 0 is confidently wrong often enough that the search earns its
+keep even on "obvious" moves. (Times for the margin rows come from the 200-game run, four games at a time on four
+cores, so they're a little less precise than the others.)
