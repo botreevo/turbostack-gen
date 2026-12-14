@@ -184,7 +184,7 @@ Each row gives update, mean score, lines, tetrises, completion fraction, fractio
 125 lines, opening bias and RMS error across depth means. The last two are points. Positive bias
 means overprediction. `CNN_DEPTH` adds update, depth after move one, predicted final score and
 actual score to stderr, all averaged across the same games including those already finished.
-Evaluation uses greedy play and online estimates throughout. Training monitors games 1001–1050.
+By default evaluation uses greedy play with online estimates. Training monitors games 1001–1050.
 Checkpoints include both weight sets, Adam moments, active boards and RNG states. Use local trusted
 files and the same build. These checkpoints are specific to the CNN. Copy them before resuming
 if you want to retain earlier versions.
@@ -199,7 +199,7 @@ if you want to retain earlier versions.
   a uniform alternative with equal probability. Take the alternative 4% of the time.
 * Each sample uses one shared piece stream and a shared geometric horizon on 1, 2, … with stop
   probability 1/mean. The 384-piece cap exceeds the longest possible game. Both continuations use
-  the online player. The target is points earned after placement plus the moving-average network
+  the selected player (online by default). The target is points earned after placement plus the moving-average network
   at the horizon, with zero future value at termination.
 * As in paired training, fit (u − v)² + 0.05(u² + v²) for the two prediction errors in thousands of
   points. Use three passes over 512 pairs in batches of 64. After fitting, move the target weights
@@ -292,3 +292,28 @@ start at zero. The rollout, loss, optimizer and EMA code is shared.
 
 Run `./check-spatial.sh` for gradient, restart and checkpoint compatibility
 checks. The new checkpoint format is separate from both smaller models.
+
+### EMA self-play
+
+Set `CNN_PLAYER=ema` on **new and resume** to use the moving-average network
+for actor move rankings, rollout moves and training monitor games. The 4%
+exploration rule, paired alternatives and rollout endpoints are unchanged.
+Adam always trains the online weights. The same 10% EMA update follows each
+training round. The default `CNN_PLAYER=online` reproduces the original setup.
+Like CNN_LOSS, the player selection is per invocation and is not saved in the
+checkpoint. Both sets of weights are already present in existing checkpoints.
+
+```sh
+export OMP_NUM_THREADS=2 CNN_LOSS=absolute CNN_PLAYER=ema
+./cnn-spatial new ema1.ckpt 500 1 16 1
+for player in ema online; do
+  CNN_PLAYER=$player CNN_GAMES=$player.games CNN_DEPTH=1 \
+    ./cnn-spatial eval ema1.ckpt 50001 1000 >$player.summary 2>$player.depth
+done
+./cnn-spatial resume ema1.ckpt 1000
+```
+
+Evaluation uses the selected weights both for greedy play and for score
+predictions. Compare EMA against the earlier run's EMA at matched updates
+to isolate the change in training policy. Compare online against EMA within
+one checkpoint to measure the effect of weight averaging at inference.

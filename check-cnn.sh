@@ -9,7 +9,7 @@ build() {
 }
 build cnn.c "$tmp/cnn"
 export OMP_NUM_THREADS=2
-unset CNN_LOSS CNN_DEPTH CNN_GAMES
+unset CNN_LOSS CNN_DEPTH CNN_GAMES CNN_PLAYER
 "$tmp/cnn" new "$tmp/full" 3 1 2 2
 OMP_NUM_THREADS=1 "$tmp/cnn" new "$tmp/split" 1 1 2 2
 "$tmp/cnn" resume "$tmp/split" 3

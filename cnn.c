@@ -73,6 +73,8 @@ typedef struct {
 } Table;
 static State s;
 static Table online, slow;
+// Set once before starting workers. Training still differentiates s.net only.
+static int emaPlayer;
 static Pair batch[B];
 
 static float act(float x) { return x > 0 ? x : .05f * x; }
@@ -161,6 +163,8 @@ static void back(const Board *b, Cache *c, float e, Net *g, Table *dt) {
 #endif
 static float value(const Board *b) {
   Cache c;
+  if (emaPlayer)
+    return 1000 * forward(b, &s.target, &slow, &c);
   return 1000 * forward(b, &s.net, &online, &c);
 }
 static int rankMoves(Board *c, int n, int *second) {
@@ -277,7 +281,7 @@ static void kernelGradient(Net *g, const Table *dt) {
 enum Loss { Paired, Equal, Absolute };
 
 // Three passes on fixed targets, then one moving-average update. No evaluation
-// games influence the weights. Rollout moves always use the online network.
+// games influence the weights. Both actors and rollout moves use the selected player.
 // For errors u,v the loss (up to a common factor) is
 // pairWeight * (u-v)^2 + weight * (u^2 + v^2). Keep sampling identical.
 static void fit(enum Loss loss) {
@@ -402,13 +406,20 @@ static void load(const char *path) {
     fail("missing or incompatible checkpoint");
 }
 int main(int argc, char **argv) {
+  const char *player = getenv("CNN_PLAYER");
+  if (player && strcmp(player, "online") && strcmp(player, "ema"))
+    fail("CNN_PLAYER must be online or ema");
+  emaPlayer = player && !strcmp(player, "ema");
   initTables();
 #ifdef CNN_RBF
   initBasis();
 #endif
   if (argc == 5 && !strcmp(argv[1], "eval")) {
     load(argv[2]);
-    build(&s.net, &online);
+    if (emaPlayer)
+      build(&s.target, &slow);
+    else
+      build(&s.net, &online);
     int start = number(argv[3], 2000000000), n = number(argv[4], 10000000);
     const char *path = getenv("CNN_GAMES");
     FILE *games = path ? fopen(path, "wx") : NULL;
