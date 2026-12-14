@@ -317,3 +317,86 @@ Evaluation uses the selected weights both for greedy play and for score
 predictions. Compare EMA against the earlier run's EMA at matched updates
 to isolate the change in training policy. Compare online against EMA within
 one checkpoint to measure the effect of weight averaging at inference.
+
+## AlphaZero-style self-play
+
+`az.c` is expert iteration for V10's network: play games with the player's own search, train the network toward
+what the search decided and what the games scored, and repeat. It keeps V10's shape, so `ts play` uses any checkpoint
+it writes. The forward pass is `valueNetFast`'s, with conv1 from tables and GCC vector types. The backward pass is
+written the same way, with transposed weights, so it also builds for AVX-512 or AVX2. `az check` compares the forward
+pass with `ts`'s and the gradient with central differences.
+
+```sh
+gcc -O3 -march=native -fopenmp az.c -lm -o az
+./az check weights/v10.weights
+./az new run weights/v10.weights   # start from v10 (or any V10-shaped checkpoint)
+./az run run 20                    # until 20 generations are done; resumable
+./ts play run/gen-0010.weights 1 200
+```
+
+### One generation
+
+1. **Self-play.** 400 games (seeds from 10,000,000) with `ts`'s default player: the top 3 placements by head 0,
+   each valued by one-piece expectimax with head 1. 3% of moves play the search's runner-up. At each move the
+   trainer keeps the placement played, the two other placements the search valued, and one random placement, which
+   it values the same way.
+2. **Targets.** The played placement's target is the λ-return of the search's values (λ 0.95). It is cut at an
+   exploratory move. Each other placement gets the same target, shifted by the search's difference between it and the
+   one played. The differences come from the search alone, so the luck of the game cancels.
+3. **Loss**, per move, for both heads, in thousands of points: `Σ ((y_j − y_0) − (t_j − t_0))² + 0.01 Σ (y_j − t_j)²`.
+   The first term carries the move choice and plays the role of AlphaZero's policy target. The second sets the level
+   from what was actually scored, which is AlphaZero's value target. Adam, lr 1e-4, batches of 128 moves, two passes'
+   worth of the new moves, drawn from the last four generations.
+4. **Monitor.** 200 games on seeds 100001–100200 with the same player, then save `gen-N.weights`.
+
+`AZ_*` variables change these settings, and the run prints them at the start.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `AZ_GAMES` | 400 | self-play games per generation |
+| `AZ_EPOCHS` | 2 | training on this many passes' worth of the new moves |
+| `AZ_KEEP` | 4 | generations in the replay buffer |
+| `AZ_LAMBDA` | 0.95 | λ of the played placement's return (1: the game's actual result) |
+| `AZ_RANK`, `AZ_LEVEL` | 1, 0.01 | the loss's two weights |
+| `AZ_EXPLORE` | 0.03 | moves that play the runner-up |
+| `AZ_RANDOM` | 1 | random placements valued per move |
+| `AZ_DEEP` | 0 | moves searched, and played, by a stronger teacher |
+| `AZ_TEACH` | two-piece | that teacher: unset for `deep=2`, or `N,D` for paired rollouts like `roll=N,D,2b` |
+| `AZ_SHALLOW` | 1 | weight on the first term for moves the stronger teacher didn't search |
+| `AZ_LR`, `AZ_BATCH` | 1e-4, 128 | Adam's step and moves per batch |
+| `AZ_LOOK` | 3 | placements searched |
+
+One generation takes about 4 minutes on 4 cores. Self-play takes most of it.
+
+### Results
+
+No version reached 30,000. Run from v10 with the defaults, generation 10 scored, on seeds 1–200 with the
+unmodified `ts play`:
+
+| Network | One piece ahead (default) | Two pieces ahead (`deep=2`) |
+|---|---:|---:|
+| v10 | 28,590 ± 264 | 29,008 ± 292 |
+| `az` generation 10 | 28,724 ± 286 | 29,240 ± 321 |
+
+The gains over v10 are +134 ± 338 and +233 ± 348 (paired, one standard error): within the noise. Generations 5, 7
+and 8 scored 28,500, 28,421 and 28,204 on the same seeds. On the monitor seeds (v10: 28,026) generations 1–10 scored between 28,126 and
+28,967, with no trend after generation 5. The first term's held-out error fell from 0.0151 to
+about 0.010 (≈100 points RMS), then flattened.
+
+Variants that did worse:
+
+- **The game's result as every board's target** (λ 1, squared error per board, siblings shifted by the search,
+  lr 3e-5) fell from 27,585 to 26,257 on the monitor seeds in four generations. The noise in a game's result is
+  about 1,700 points. The differences that choose a move are about 100.
+- **Without the siblings**, a stress test of 40 passes over 40 games' played boards collapsed to 445 points. Nothing
+  tells the network that placements it never plays are bad. With the siblings, 10 passes kept 3,303.
+- **A two-piece teacher on 12% of moves** (`AZ_DEEP=0.12 AZ_SHALLOW=0.3`, continuing from generation 10) stayed at
+  28,000–28,400 on the monitor seeds for five generations.
+
+Rollout search makes a poor teacher here. As a player on seeds 1–40, where v10 scores 29,361 one piece ahead and
+29,889 two pieces ahead, `roll=49,6,2b` scores 29,272 and `roll=49,12,2b` 26,627. A greedy head-1 rollout plays
+much worse than the search it's meant to judge.
+
+Most of v10's 30 incomplete games on seeds 1–200 end at 123–129 lines, gambling on one last tetris, so they lose
+little. The gap to 30,000 is the tetris rate: games that reach 130 lines average 22.6 tetrises, and 30,000 needs
+about 24.

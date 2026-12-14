@@ -849,6 +849,7 @@ static void playGame(int seed) {
   fflush(stdout);
 }
 
+#ifndef TS_LIBRARY
 int main(int argc, char **argv) {
   initTables();
   if (argc == 6 && !strcmp(argv[1], "label")) {
@@ -913,4 +914,5 @@ int main(int argc, char **argv) {
   if (margin >= 0 && moves) fprintf(stderr, "root placements searched per move: %f\n", (double)rootSearched / moves);
   return 0;
 }
+#endif  // TS_LIBRARY
 #endif
