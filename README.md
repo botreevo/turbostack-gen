@@ -549,6 +549,7 @@ both stronger and cheaper. Add rows as they're measured.
 | `deep=4 end=15,3,2` | v10 | 29,576 ± 231 | about 53 | (+45 ± 59 over `deep=4`, paired) |
 | `deep=4 margin=300` | v10 | 29,074 ± 276 | about 24 | (−456 ± 147 under `deep=4`, paired) |
 | `deep=4 margin=150` | v10 | 28,419 ± 350 | about 16 | (−1,112 ± 324 under `deep=4`, paired) |
+| `deep=4 blend=0.3` | v10 | 28,652 ± 300 | about 32 | (−878 ± 299 under `deep=4`, paired) |
 
 ### End-game search
 
@@ -565,3 +566,9 @@ identically and still lost 456 ± 147 points (paired) for about a fifth less tim
 at about half the time, below plain `deep=2`. Head 0 is confidently wrong often enough that the search earns its
 keep even on "obvious" moves. (Times for the margin rows come from the 200-game run, four games at a time on four
 cores, so they're a little less precise than the others.)
+
+### Head 0 as a prior
+
+`blend=A` values each searched candidate as the search value plus A times (head 0 − search value), so head 0's
+opinion counts for something in the final choice. At A=0.3 with `deep=4` it lost 878 ± 299 points (paired). As with
+pruning, giving head 0 any say over the search makes the player worse.
