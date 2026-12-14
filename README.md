@@ -550,6 +550,7 @@ both stronger and cheaper. Add rows as they're measured.
 | `deep=4 margin=300` | v10 | 29,074 ± 276 | about 24 | (−456 ± 147 under `deep=4`, paired) |
 | `deep=4 margin=150` | v10 | 28,419 ± 350 | about 16 | (−1,112 ± 324 under `deep=4`, paired) |
 | `deep=4 blend=0.3` | v10 | 28,652 ± 300 | about 32 | (−878 ± 299 under `deep=4`, paired) |
+| `deep=4 blend=-0.2` | v10 | 29,568 ± 257 | about 32 | (+38 ± 271 over `deep=4`, paired: within noise) |
 
 ### End-game search
 
@@ -572,3 +573,5 @@ cores, so they're a little less precise than the others.)
 `blend=A` values each searched candidate as the search value plus A times (head 0 − search value), so head 0's
 opinion counts for something in the final choice. At A=0.3 with `deep=4` it lost 878 ± 299 points (paired). As with
 pruning, giving head 0 any say over the search makes the player worse.
+Pushing the other way (A=−0.2, away from head 0) was level with plain `deep=4` (+38 ± 271), so there's no gain on
+either side of A=0.
