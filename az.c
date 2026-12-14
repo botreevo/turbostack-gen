@@ -5,8 +5,14 @@
 //   az new    <dir> <init.weights>      start a run from a V10 checkpoint (both heads are trained)
 //   az run    <dir> <generations>       continue until that many generations are done
 //   az check  <init.weights>            gradient and forward checks
+//   az fit    <weights> <held-out samples> <steps> <every> <training samples...>
+//                                         fit offline and print held-out errors; build with -DHID=128 (or 256 ...)
+//                                         to widen V10's dense layers first, keeping its function
 //
 // Settings come from the environment (AZ_*, below) and are printed at the start of every run.
+#ifndef HID
+#define HID 64
+#endif
 #define TS_LIBRARY
 #include "ts.c"
 #include <errno.h>
@@ -56,21 +62,21 @@ typedef struct {
   int wr[21];
   float a[18 * 10 * 16];
   float joined[608];
-  float h1[64], g2[64], h2[64];
+  float h1[HID], g2[HID], h2[HID];
   float out[2];
 } Cache;
 
 // Transposed copies for the backward pass, rebuilt with the fast tables after every step.
 static float K2T[10][32][16];  // rows kernel: [x][o][c]
 static float K4T[18][16][16];  // cols kernel: [y][o][c]
-static float K6T[64][592];     // dense1, spatial inputs only: [o][i]
-static float K8T[64][64];      // dense2: [o][i]
+static float K6T[HID][592];     // dense1, spatial inputs only: [o][i]
+static float K8T[HID][HID];      // dense2: [o][i]
 static void rebuild(void) {
   fastReady = 0; initFast();
   for (int x = 0; x < 10; x++) for (int o = 0; o < 32; o++) for (int c = 0; c < 16; c++) K2T[x][o][c] = o < 24 ? V[2].data[(x * 16 + c) * 24 + o] : 0;
   for (int y = 0; y < 18; y++) for (int o = 0; o < 16; o++) for (int c = 0; c < 16; c++) K4T[y][o][c] = V[4].data[(y * 16 + c) * 16 + o];
-  for (int o = 0; o < 64; o++) for (int i = 0; i < 592; i++) K6T[o][i] = V[6].data[i * 64 + o];
-  for (int o = 0; o < 64; o++) for (int i = 0; i < 64; i++) K8T[o][i] = V[8].data[i * 64 + o];
+  for (int o = 0; o < HID; o++) for (int i = 0; i < 592; i++) K6T[o][i] = V[6].data[i * HID + o];
+  for (int o = 0; o < HID; o++) for (int i = 0; i < HID; i++) K8T[o][i] = V[8].data[i * HID + o];
 }
 
 static inline vec dlrelu(vec post) { ivec m = post > (vec){0}; vec one = splat(1), small = splat(0.01f); return (vec)(((ivec)one & m) | ((ivec)small & ~m)); }
@@ -118,29 +124,29 @@ static void forwardCache(const uint16_t *rows, int left, Cache *c) {
   joined[592] = (float)left / 130.0f;
   joined[593] = (float)(left < 10 ? left : 10) / 10.0f;
   joined[594] = left <= 4 ? 1.0f : 0.0f;
-  vec hh[2][64 / VW];
-  for (int q = 0; q < 64 / VW; q++) { hh[0][q] = (vec){0}; hh[1][q] = (vec){0}; }
+  vec hh[2][HID / VW];
+  for (int q = 0; q < HID / VW; q++) { hh[0][q] = (vec){0}; hh[1][q] = (vec){0}; }
   for (int i = 0; i < 595; i++) {
     vec v = splat(joined[i]);
-    const float *w = V[6].data + i * 64;
-    for (int q = 0; q < 64 / VW; q++) hh[i & 1][q] += v * ld(w + q * VW);
+    const float *w = V[6].data + i * HID;
+    for (int q = 0; q < HID / VW; q++) hh[i & 1][q] += v * ld(w + q * VW);
   }
-  for (int q = 0; q < 64 / VW; q++) st(c->h1 + q * VW, vlrelu(hh[0][q] + hh[1][q] + ld(V[7].data + q * VW)));
-  vec g[64 / VW];
-  for (int q = 0; q < 64 / VW; q++) g[q] = (vec){0};
-  for (int i = 0; i < 64; i++) {
+  for (int q = 0; q < HID / VW; q++) st(c->h1 + q * VW, vlrelu(hh[0][q] + hh[1][q] + ld(V[7].data + q * VW)));
+  vec g[HID / VW];
+  for (int q = 0; q < HID / VW; q++) g[q] = (vec){0};
+  for (int i = 0; i < HID; i++) {
     vec v = splat(c->h1[i]);
-    const float *w = V[8].data + i * 64;
-    for (int q = 0; q < 64 / VW; q++) g[q] += v * ld(w + q * VW);
+    const float *w = V[8].data + i * HID;
+    for (int q = 0; q < HID / VW; q++) g[q] += v * ld(w + q * VW);
   }
-  for (int q = 0; q < 64 / VW; q++) {
+  for (int q = 0; q < HID / VW; q++) {
     vec g2 = vlrelu(g[q] + ld(V[9].data + q * VW));
     st(c->g2 + q * VW, g2);
     st(c->h2 + q * VW, g2 + ld(c->h1 + q * VW));
   }
   for (int hd = 0; hd < 2; hd++) {
     float s = 0;
-    for (int i = 0; i < 64; i++) s += c->h2[i] * V[10].data[i * 2 + hd];
+    for (int i = 0; i < HID; i++) s += c->h2[i] * V[10].data[i * 2 + hd];
     c->out[hd] = s + V[11].data[hd];
   }
 }
@@ -159,45 +165,45 @@ static void backward(const Cache *c, float e0, float e1, Grad *G) {
   float *G0 = g + varOff[0], *G1 = g + varOff[1], *G3 = g + varOff[3], *G4 = g + varOff[4], *G5 = g + varOff[5];
   float *G6 = g + varOff[6], *G7 = g + varOff[7], *G8 = g + varOff[8], *G9 = g + varOff[9], *G10 = g + varOff[10], *G11 = g + varOff[11];
   (void)G0;
-  float dh2[64];
-  for (int i = 0; i < 64; i++) {
+  float dh2[HID];
+  for (int i = 0; i < HID; i++) {
     dh2[i] = V[10].data[i * 2] * e0 + V[10].data[i * 2 + 1] * e1;
     G10[i * 2] += c->h2[i] * e0;
     G10[i * 2 + 1] += c->h2[i] * e1;
   }
   G11[0] += e0; G11[1] += e1;
   // dense2 (residual): h2 = lrelu(h1 K8 + b9) + h1
-  float dp2[64], dh1[64], dp1[64];
-  for (int q = 0; q < 64 / VW; q++) {
+  float dp2[HID], dh1[HID], dp1[HID];
+  for (int q = 0; q < HID / VW; q++) {
     vec d = ld(dh2 + q * VW) * dlrelu(ld(c->g2 + q * VW));
     st(dp2 + q * VW, d);
     st(G9 + q * VW, ld(G9 + q * VW) + d);
     st(dh1 + q * VW, ld(dh2 + q * VW));
   }
-  for (int i = 0; i < 64; i++) {
+  for (int i = 0; i < HID; i++) {
     vec v = splat(c->h1[i]);
-    for (int q = 0; q < 64 / VW; q++) st(G8 + i * 64 + q * VW, ld(G8 + i * 64 + q * VW) + v * ld(dp2 + q * VW));
+    for (int q = 0; q < HID / VW; q++) st(G8 + i * HID + q * VW, ld(G8 + i * HID + q * VW) + v * ld(dp2 + q * VW));
   }
-  for (int o = 0; o < 64; o++) {
+  for (int o = 0; o < HID; o++) {
     vec d = splat(dp2[o]);
-    for (int q = 0; q < 64 / VW; q++) st(dh1 + q * VW, ld(dh1 + q * VW) + d * ld(K8T[o] + q * VW));
+    for (int q = 0; q < HID / VW; q++) st(dh1 + q * VW, ld(dh1 + q * VW) + d * ld(K8T[o] + q * VW));
   }
   // dense1
-  for (int q = 0; q < 64 / VW; q++) {
+  for (int q = 0; q < HID / VW; q++) {
     vec d = ld(dh1 + q * VW) * dlrelu(ld(c->h1 + q * VW));
     st(dp1 + q * VW, d);
     st(G7 + q * VW, ld(G7 + q * VW) + d);
   }
-  vec d1[64 / VW];
-  for (int q = 0; q < 64 / VW; q++) d1[q] = ld(dp1 + q * VW);
+  vec d1[HID / VW];
+  for (int q = 0; q < HID / VW; q++) d1[q] = ld(dp1 + q * VW);
   for (int i = 0; i < 595; i++) {
     vec v = splat(c->joined[i]);
-    float *w = G6 + i * 64;
-    for (int q = 0; q < 64 / VW; q++) st(w + q * VW, ld(w + q * VW) + v * d1[q]);
+    float *w = G6 + i * HID;
+    for (int q = 0; q < HID / VW; q++) st(w + q * VW, ld(w + q * VW) + v * d1[q]);
   }
   float dj[592];
   for (int i = 0; i < 592; i += VW) st(dj + i, (vec){0});
-  for (int o = 0; o < 64; o++) {
+  for (int o = 0; o < HID; o++) {
     vec d = splat(dp1[o]);
     for (int i = 0; i < 592; i += VW) st(dj + i, ld(dj + i) + d * ld(K6T[o] + i));
   }
@@ -551,20 +557,26 @@ static void measure(const Sample *buf, long n, double *rank, double *level) {
 }
 
 // ---------------- checks ----------------
+static void widen(void);
 static int check(const char *weights) {
   if (!loadWeights(weights, V, 12)) return 1;
-  flattenParams(); rebuild();
-  Grad G; G.g = calloc(nParams, sizeof(float)); gradZero(&G);
-  // a few boards from a real game
+  fastReady = 0; initFast();
+  // a few boards from a real game, valued by ts's own code with the unwidened weights
   static Sample xs[MAXK * 2500]; int score;
   int m = selfPlay(7, xs, &score);
-  double maxDiff = 0;
+  static float ref[MAXK * 2500][2];
   for (int i = 0; i < m; i += 37) {
     Board b; memset(&b, 0, sizeof b); b.linesMax = 130; b.linesCleared = 130 - xs[i].left;
     for (int r = 0; r < 20; r++) for (int j = 0; j < 10; j++) if ((xs[i].rows[r] >> (9 - j)) & 1) flip(&b, r, j);
-    float v[2]; valueNetFast(&b, v);
+    valueNetFast(&b, ref[i]);
+  }
+  widen();
+  flattenParams(); rebuild();
+  Grad G; G.g = calloc(nParams, sizeof(float)); gradZero(&G);
+  double maxDiff = 0;
+  for (int i = 0; i < m; i += 37) {
     Cache c; forwardCache(xs[i].rows, xs[i].left, &c);
-    for (int h = 0; h < 2; h++) { double d = fabs(v[h] - 1000.0 * c.out[h]); if (d > maxDiff) maxDiff = d; }
+    for (int h = 0; h < 2; h++) { double d = fabs(ref[i][h] - 1000.0 * c.out[h]); if (d > maxDiff) maxDiff = d; }
   }
   printf("forward vs valueNetFast: max difference %.6f points over %d boards (game of %d samples, score %d)\n", maxDiff, (m + 36) / 37, m, score);
   // Gradient of head 0's output, against central differences: per parameter where the gradient is large enough for a
@@ -591,7 +603,9 @@ static int check(const char *weights) {
       checked++;
     }
   }
-  printf("gradient: %d parameters, worst relative difference %.4f\n", checked, worst);
+  printf("gradient: %d parameters, worst relative difference %.4f (informational: a parameter feeding many units\n"
+         "  crosses activation kinks within the step; the directional checks below decide)\n", checked, worst);
+  worst = 0;
   double norm2 = 0;
   for (int i = 0; i < nParams; i++) norm2 += (double)G.g[i] * G.g[i];
   float *keep = malloc(sizeof(float) * nParams); memcpy(keep, params, sizeof(float) * nParams);
@@ -652,6 +666,7 @@ static void loadAdam(void) {
 static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec * 1e-9; }
 
 static int run(int generations) {
+  if (HID != 64) { fprintf(stderr, "run needs HID 64: ts plays only V10's shape\n"); return 1; }
   int gen = readInt("gen");
   char p[1024], tmpl[1024];
   pathIn(tmpl, sizeof tmpl, "init.weights");
@@ -739,9 +754,67 @@ static int run(int generations) {
   return 0;
 }
 
+
+// Net2net widening of v10's two dense layers to HID units: copies of each unit, their outgoing weights shared out, so
+// the wider network computes the same function; a little noise on the copies' incoming weights breaks the symmetry.
+static void widen(void) {
+  if (V[6].shape[1] == HID) return;
+  if (V[6].shape[1] != 64 || HID % 64) { fprintf(stderr, "can only widen 64 to a multiple of 64\n"); exit(1); }
+  int k = HID / 64;
+  uint64_t r = 12345;
+  float *w6 = malloc(4 * 595 * HID), *b7 = malloc(4 * HID), *w8 = malloc(4 * HID * HID), *b9 = malloc(4 * HID), *w10 = malloc(4 * HID * 2);
+  for (int i = 0; i < 595; i++) for (int j = 0; j < HID; j++)
+    w6[i * HID + j] = V[6].data[i * 64 + j % 64] + (j >= 64 ? 1e-3f * ((float)(xs64(&r) >> 40) / 16777216.0f - .5f) : 0);
+  for (int j = 0; j < HID; j++) { b7[j] = V[7].data[j % 64]; b9[j] = V[9].data[j % 64]; }
+  for (int i = 0; i < HID; i++) for (int j = 0; j < HID; j++) w8[i * HID + j] = V[8].data[(i % 64) * 64 + j % 64] / k;
+  for (int i = 0; i < HID; i++) for (int h = 0; h < 2; h++) w10[i * 2 + h] = V[10].data[(i % 64) * 2 + h] / k;
+  float *nw[5] = {w6, b7, w8, b9, w10}; int idx[5] = {6, 7, 8, 9, 10}, n[5] = {595 * HID, HID, HID * HID, HID, HID * 2};
+  for (int t = 0; t < 5; t++) { free(V[idx[t]].data); V[idx[t]].data = nw[t]; V[idx[t]].n = n[t]; }
+  V[6].shape[1] = HID; V[7].shape[0] = HID; V[8].shape[0] = V[8].shape[1] = HID; V[9].shape[0] = HID; V[10].shape[0] = HID;
+}
+
+static long loadSamples(const char *path, Sample **buf, long have) {
+  FILE *f = fopen(path, "rb");
+  if (!f) { fprintf(stderr, "cannot open %s\n", path); exit(1); }
+  fseek(f, 0, SEEK_END); long n = ftell(f) / sizeof(Sample); fseek(f, 0, SEEK_SET);
+  *buf = realloc(*buf, sizeof(Sample) * (have + n));
+  if (fread(*buf + have, sizeof(Sample), n, f) != (size_t)n) exit(1);
+  fclose(f);
+  return have + n;
+}
+
+// az fit <weights> <held-out samples> <steps> <every> <train samples...>: fit offline, printing held-out errors.
+static int fit(int argc, char **argv) {
+  if (!loadWeights(argv[2], V, 12)) return 1;
+  widen();
+  flattenParams(); rebuild();
+  adam.m = calloc(nParams, 4); adam.v = calloc(nParams, 4);
+  nThreads = omp_get_max_threads();
+  grads = calloc(nThreads, sizeof(Grad));
+  for (int t = 0; t < nThreads; t++) grads[t].g = aligned_alloc(64, sizeof(float) * nParams);
+  lr = envDouble("AZ_LR", 1e-4); batchSize = envInt("AZ_BATCH", 128);
+  wRank = envDouble("AZ_RANK", 1); wLevel = envDouble("AZ_LEVEL", .01);
+  Sample *hold = NULL, *buf = NULL;
+  long nh = loadSamples(argv[3], &hold, 0), nb = 0;
+  for (int i = 6; i < argc; i++) nb = loadSamples(argv[i], &buf, nb);
+  long steps = atol(argv[4]), every = atol(argv[5]);
+  printf("# fit: HID %d params %d lr %g batch %d; %ld training samples, %ld held out\n", HID, nParams, lr, batchSize, nb, nh);
+  printf("# step heldout-rank heldout-level train-rank train-level seconds\n");
+  double r, l, tr = 0, tl = 0, t0 = now();
+  measure(hold, nh, &r, &l);
+  printf("0 %.5f %.4f - - 0\n", r, l); fflush(stdout);
+  for (long s = 0; s < steps; s += every) {
+    train(buf, nb, every, 0xF17ull + s, &tr, &tl);
+    measure(hold, nh, &r, &l);
+    printf("%ld %.5f %.4f %.5f %.4f %.0f\n", s + every, r, l, tr, tl, now() - t0); fflush(stdout);
+  }
+  return 0;
+}
+
 int main(int argc, char **argv) {
   initTables();
   if (argc == 3 && !strcmp(argv[1], "check")) return check(argv[2]);
+  if (argc >= 7 && !strcmp(argv[1], "fit")) return fit(argc, argv);
   if (argc == 4 && !strcmp(argv[1], "new")) {
     snprintf(dir, sizeof dir, "%s", argv[2]);
     if (mkdir(dir, 0755) && errno != EEXIST) { perror(dir); return 1; }

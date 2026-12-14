@@ -396,6 +396,21 @@ Variants that did worse:
   each, continuing from generation 10) scored 27,663, 27,772, 28,491 and 28,244 on the monitor seeds in four
   generations. Generation 10 itself scored 28,568. The held-out error against that teacher stayed at about 0.021.
 
+**Is the network too small?** `az fit` checks offline. It trains on generations 7–9 of the run above (1.5M
+boards) and measures the first term's error on generation 10's self-play, which it never trains on. Builds with
+`-DHID=128` or `256` first widen v10's two dense layers by splitting each unit, so they start out computing what v10
+does (within 3 points). All start from v10 and use the same batches.
+
+| Dense width | Parameters | Held out, 12,000 steps | Held out, 48,000 steps | Training, 48,000 steps | Minutes |
+|---:|---:|---:|---:|---:|---:|
+| 64 (v10) | 51,152 | 0.0119 | 0.0098 | 0.0074 | 4 |
+| 128 | | 0.0116 | | | |
+| 256 | 227,600 | 0.0116 | 0.0096 | 0.0070 | 16 |
+
+Width buys 2%. Both sizes keep improving on their training boards while the held-out error stays flat, so the
+network stops generalising before it runs out of capacity in these layers. More boards or better inputs would be
+the next things to try, not wider layers. The convolution's 16 channels are untested.
+
 Rollout search makes a poor teacher here. As a player on seeds 1–40, where v10 scores 29,361 one piece ahead and
 29,889 two pieces ahead, `roll=49,6,2b` scores 29,272 and `roll=49,12,2b` 26,627. A greedy head-1 rollout plays
 much worse than the search it's meant to judge.
