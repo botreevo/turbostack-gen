@@ -529,3 +529,20 @@ should pay more than a higher tetris rate.
 `ply=3`'s −616 ± 519 against `deep=4` on seeds 1–79 isn't a broad shortfall. 8 of the 79 games lose more than
 5,000 points (up to 15,000). Without them it's +473 over the other 71. Three pieces ahead plays better on most games
 and sometimes blows up, probably when its narrow shortlist of 2 misses the only safe reply.
+
+## Compute vs strength
+
+Every player measured so far. The score is on seeds 1–200 with `ts play` (± one standard error), and the time is
+core-seconds a game, measured on seeds 1–8 on one core of an AVX-512 Xeon. ★ marks the frontier: nothing else is
+both stronger and cheaper. Add rows as they're measured.
+
+| Player | Weights | Score | s/game | |
+|---|---|---:|---:|---|
+| `look=0` (greedy by head 0) | v10 | 24,422 ± 374 | 0.06 | ★ |
+| `look=3` (default) | v10 | 28,590 ± 264 | 1.07 | ★ |
+| `look=3` | az generation 10 | 28,724 ± 286 | 1.07 | ★ (+134 ± 338: within noise) |
+| `deep=2` | v10 | 29,008 ± 292 | 15.8 | |
+| `deep=2` | az generation 10 | 29,240 ± 321 | 15.8 | ★ (+233 ± 348: within noise) |
+| `deep=4` | v10 | 29,531 ± 235 | 30.2 | ★ |
+| `deep=8` | v10 | 29,517 ± 236 | about 150 | |
+| `ply=3` | v10 | 29,419 on seeds 1–79 only | about 260 | |
