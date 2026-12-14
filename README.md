@@ -433,3 +433,27 @@ much worse than the search it's meant to judge.
 Most of v10's 30 incomplete games on seeds 1–200 end at 123–129 lines, gambling on one last tetris, so they lose
 little. The gap to 30,000 is the tetris rate: games that reach 130 lines average 22.6 tetrises, and 30,000 needs
 about 24.
+
+## More search instead of more training
+
+With no limit on time per move, more search is the most direct lever. v10, on seeds 1–200, with the unmodified
+`ts play` (the paired column is against `deep=2` on the same seeds):
+
+| Search | Score | vs `deep=2` | Core time a game |
+|---|---:|---:|---:|
+| one piece ahead (default) | 28,590 ± 264 | −418 ± 326 | 1 s |
+| `deep=2`: two pieces ahead, 2 replies per piece searched | 29,008 ± 292 | | 15 s |
+| `deep=4`: the same with 4 | **29,531 ± 235** | **+523 ± 253** | 30 s |
+| `deep=8` | 29,517 ± 236 | +510 ± 267 | about 2.5 min |
+
+`deep=8` makes nearly the same moves as `deep=4` (−13 ± 77 between them, paired). The best setting is
+`look=3 deep=4`: 941 points above v10's standard player, 469 short of 30,000. Its completed games average 23.5
+tetrises.
+
+Settings that did no better:
+
+- **A wider root.** `look=5 deep=2` scored 29,228 on seeds 1–40 and `look=8 deep=4` scored 28,667, where
+  `deep=2` scores 29,889. More root candidates give the search more chances to pick one head 1 overvalues.
+- **Three pieces ahead.** `ply=3` scored 30,687 on seeds 1–40 (+798 ± 650 over `deep=2`). Over the first 79 seeds
+  it scored 29,419: −373 ± 534 against `deep=2` and −616 ± 519 against `deep=4` on the same seeds. I stopped it
+  there, at about 4 core-minutes a game. The shortlist of 2 by head 0 at each piece may be what holds it back.
