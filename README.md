@@ -510,3 +510,22 @@ Standard errors cover game variation only. For paired analysis join the raw
 `eval/d*.games` rows by seed, as parallel completion order varies. Fields are
 seed, score, placements, lines and tetrises. The `fit` row contains round, replay
 positions, policy cross-entropy, value RMSE, starting prediction and gap RMSE.
+
+### Where the points go
+
+Games split into those that reach 130 lines and those that end early (seeds 1–200):
+
+| Search | Completed | Their mean | Tetrises in them | Ended early | Before 120 lines | Their mean, lines |
+|---|---:|---:|---:|---:|---:|---:|
+| one piece ahead | 170 | 29,177 | 22.6 | 30 | 6 | 25,265 at 117.9 |
+| `deep=2` | 180 | 29,737 | 23.1 | 20 | 6 | 22,441 at 109.0 |
+| `deep=4` | 178 | 30,088 | 23.5 | 22 | 3 | 25,018 at 119.8 |
+| `deep=8` | 179 | 30,032 | 23.4 | 21 | 4 | 25,129 at 118.9 |
+
+`deep=4`'s completed games already average over 30,000. Its gap is the 11% of games that top out, nearly all in the
+last 10–15 lines, each about 5,000 points short. So searching deeper near the end, or valuing end-game risk better,
+should pay more than a higher tetris rate.
+
+`ply=3`'s −616 ± 519 against `deep=4` on seeds 1–79 isn't a broad shortfall. 8 of the 79 games lose more than
+5,000 points (up to 15,000). Without them it's +473 over the other 71. Three pieces ahead plays better on most games
+and sometimes blows up, probably when its narrow shortlist of 2 misses the only safe reply.
