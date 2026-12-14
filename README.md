@@ -546,3 +546,11 @@ both stronger and cheaper. Add rows as they're measured.
 | `deep=4` | v10 | 29,531 ± 235 | 30.2 | ★ |
 | `deep=8` | v10 | 29,517 ± 236 | about 150 | |
 | `ply=3` | v10 | 29,419 on seeds 1–79 only | about 260 | |
+| `deep=4 end=15,3,2` | v10 | 29,576 ± 231 | about 53 | (+45 ± 59 over `deep=4`, paired) |
+
+### End-game search
+
+`end=L,P,K` switches to P pieces ahead, with K replies a piece, once L or fewer lines remain. `deep=4 end=15,3,2`
+(three pieces ahead for the last 15 lines) scored 29,576 ± 231: level with `deep=4` (+45 ± 59, paired) at nearly
+twice the time. So the late top-outs aren't moves a deeper search would avoid. More likely they're deliberate
+gambles on a last tetris that sometimes fail.

@@ -7,6 +7,7 @@
 //     spatial=F     the residual CNN correction from voltrevo/turbostack#4
 //     deep=K2       two pieces ahead (`deepLook` 3:K2)
 //     ply=P         P pieces ahead, shortlisting the K2 (deep=K2, default 2) best by head 0 before the last piece
+//     end=L,P,K     once L or fewer lines remain, P pieces ahead with a shortlist of K instead
 //     roll=N,D[,S]  stochastic search: each candidate valued by N rollouts D pieces deep, the first S pieces enumerated
 //                   (default 1; N a multiple of 7^S), placed greedily by head 1; add `b` to balance later depths
 //     exact         the networks summed in the wac port's order, rather than the faster vector code
@@ -654,6 +655,8 @@ static void rolloutValues(Board *cs, int k, const int *top, float *out) {
 // its best placement. One piece ahead every placement is valued by head 1 (onePiece); further out only the `deep`
 // best by head 0 are searched (default 2), so plies=2 is deep=K2. Unplaceable pieces count as the game ending.
 static int plies = 0;
+// end=L,P,K: once L or fewer lines remain (counted before the move), search P pieces ahead with K replies a piece.
+static int endLines = -1, endPlies = 0, endK = 2, curLeft = 130;
 static float expectAhead(const Board *c, int d) {
   if (d <= 1) return onePiece(c, NULL, NULL, NULL);
   double total = 0;
@@ -699,8 +702,15 @@ static int choose(Board *cs, int n) {
     rolloutValues(cs, k, top, out);
     return argmaxf(out, n);
   }
+  int endgame = endLines >= 0 && curLeft <= endLines;
   for (int t = 0; t < k; t++) {
     Board *c = &cs[top[t]];
+    if (endgame) {
+      int keep = deep; deep = endK;
+      out[top[t]] = c->finished ? (float)c->score : expectAhead(c, endPlies);
+      deep = keep;
+      continue;
+    }
     if (plies) {
       out[top[t]] = c->finished ? (float)c->score : expectAhead(c, plies);
       continue;
@@ -878,6 +888,7 @@ static void playGame(int seed) {
     positions++;
     if (b.finished || maxHeight(&b) > 15) break;
     if (positions == 2500) { fprintf(stderr, "trap\n"); exit(3); }
+    curLeft = linesRemaining(&b);
     int n = choices(&b, nextPiece(&pc), cs);
     if (n == 0) break;
     b = cs[choose(cs, n)];
@@ -928,6 +939,9 @@ int main(int argc, char **argv) {
     else if (!strncmp(argv[i], "margin=", 7)) margin = atoi(argv[i] + 7);
     else if (!strncmp(argv[i], "deep=", 5)) deep = atoi(argv[i] + 5);
     else if (!strncmp(argv[i], "ply=", 4)) plies = atoi(argv[i] + 4);
+    else if (!strncmp(argv[i], "end=", 4)) {
+      if (sscanf(argv[i] + 4, "%d,%d,%d", &endLines, &endPlies, &endK) != 3 || endPlies < 1) { fprintf(stderr, "end=L,P,K\n"); return 1; }
+    }
     else if (!strncmp(argv[i], "spatial=", 8)) { if (!loadWeights(argv[i] + 8, S, 22)) return 1; haveSpatial = 1; }
     else if (!strncmp(argv[i], "gen=", 4)) genDir = argv[i] + 4;
     else if (!strcmp(argv[i], "fast")) useFast = 1;
