@@ -551,7 +551,8 @@ cheaper. Add rows as they're measured, and replace a score when a player is run 
 | `look=3` (default) | v10 | 1–1000 | 28,039 ± 147 | 1.07 | |
 | `look=3` | az generation 10 | 1–200 | 28,724 ± 286 | 1.07 | (+134 ± 338 over v10: within noise) |
 | `look=3` | dist1 | 1–1000 | 28,966 ± 141 | 1.07 | (+927 ± 173 over v10) |
-| `look=3` | dist2 | 1–1000 | 29,108 ± 151 | 1.07 | ★ (+1,069 ± 181 over v10, +142 ± 179 over dist1) |
+| `look=3` | dist2 | 1–1000 | 29,108 ± 151 | 1.07 | (+1,069 ± 181 over v10, +142 ± 179 over dist1) |
+| `look=3` | dist3 | 1–1000 | 29,258 ± 142 | 1.07 | ★ (+1,219 ± 180 over v10, +150 ± 173 over dist2) |
 | `deep=2` | v10 | 1–200 | 29,008 ± 292 | 15.8 | |
 | `deep=2` | az generation 10 | 1–200 | 29,240 ± 321 | 15.8 | (+233 ± 348 over v10: within noise) |
 | `deep=2` | dist1 | 1–200 | 29,638 ± 319 | 15.9 | (+630 ± 355 over v10) |
@@ -559,6 +560,7 @@ cheaper. Add rows as they're measured, and replace a score when a player is run 
 | `deep=4` | v10 | 1–400 | 29,222 ± 174 | 30.2 | |
 | `deep=4` | dist1 | 1–200 | 29,567 ± 335 | about 30 | (+36 ± 347 over v10 on 1–200) |
 | `deep=4` | dist2 | 1–400 | 29,755 ± 198 | 31.9 | ★ (+533 ± 232 over v10) |
+| `deep=4` | dist3 | 1–400 | 29,634 ± 227 | about 32 | (+411 ± 235 over v10, −121 ± 221 under dist2) |
 | `deep=8` | v10 | 1–200 | 29,517 ± 236 | about 150 | (−14 over `deep=4` with v10 on 1–200) |
 | `ply=3` | v10 | 1–79 | 29,419 | about 260 | (−616 ± 519 under `deep=4` with v10 on 1–79) |
 | `deep=4 end=15,3,2` | v10 | 1–200 | 29,576 ± 231 | about 53 | (+45 ± 59 over `deep=4` with v10) |
@@ -598,7 +600,15 @@ seeds 1–1000 it scores 29,108 ± 151, +142 ± 179 over dist1 and +1,069 ± 181
 cheap player is levelling off about 400 points below the `deep=4` teacher, which is where you'd expect imitation
 to stop. `deep=4` with dist2 scores 29,835 ± 275, the best yet, +304 ± 310 over `deep=4` with v10. To check it, both
 played seeds 201–400 too: 29,675 against 28,914 (+761 ± 344). Over seeds 1–400 that's 29,755 ± 198 against
-29,222, +533 ± 232 paired, so the top of the frontier has moved as well. A third round is next. The
+29,222, +533 ± 232 paired, so the top of the frontier has moved as well.
+
+A third round (dist3) did the same again: 800 games by `deep=4` with dist2, then a fit from dist2 on all 2.46M
+training positions from the three rounds (held-out rank error 0.0136 to 0.0118). The cheap player gained again:
+`look=3` scores 29,258 ± 142 on seeds 1–1000, +150 ± 173 over dist2 and +1,219 ± 180 over v10. The top didn't:
+`deep=4` with dist3 scores 29,634 ± 227 on seeds 1–400, −121 ± 221 against dist2. The self-play games (`deep=4`
+with each round's network, exploring 3% of moves, monitor seeds) went 27,402 → 28,045 → 28,444 over the last
+generation of each round, so the labels are coming from a slightly stronger player each time, but `deep=4` itself
+seems to have stopped at about 29,700. The
 earlier runs with `deep=2` labels (r3, r4) trained online at every generation and found nothing. I haven't separated
 the stronger teacher from the offline fit.
 
