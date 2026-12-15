@@ -558,9 +558,11 @@ both stronger and cheaper. Add rows as they're measured.
 | `deep=4 margin=150` | v10 | 28,419 ± 350 | about 16 | (−1,112 ± 324 under `deep=4`, paired) |
 | `deep=4 blend=0.3` | v10 | 28,652 ± 300 | about 32 | (−878 ± 299 under `deep=4`, paired) |
 | `deep=4 blend=-0.2` | v10 | 29,568 ± 257 | about 32 | (+38 ± 271 over `deep=4`, paired: within noise) |
-| `look=3` | dist1 | 29,008 ± 300 | 1.07 | ★ (+418 ± 282 over v10 here; +1,054 ± 204 on seeds 201–1000) |
-| `deep=2` | dist1 | 29,638 ± 319 | 15.9 | ★ (+107 ± 321 over `deep=4` with v10, paired; +630 ± 355 over `deep=2` with v10) |
+| `look=3` | dist1 | 29,008 ± 300 | 1.07 | (+418 ± 282 over v10 here; +1,054 ± 204 on seeds 201–1000) |
+| `deep=2` | dist1 | 29,638 ± 319 | 15.9 | (+107 ± 321 over `deep=4` with v10, paired; +630 ± 355 over `deep=2` with v10) |
 | `deep=4` | dist1 | 29,567 ± 335 | about 30 | (+36 ± 347 over `deep=4` with v10, paired) |
+| `look=3` | dist2 | 29,214 ± 282 | 1.07 | ★ (seeds 1–1000: 29,108 ± 151, +142 ± 179 over dist1) |
+| `deep=2` | dist2 | 29,736 ± 277 | 16.7 | ★ (+99 ± 375 over dist1, +206 ± 306 over `deep=4` with v10, paired) |
 
 ### Distilling `deep=4` into the network
 
@@ -581,7 +583,14 @@ fit brings it to 0.018. In play at `look=3`:
 So the one-second player now scores what `deep=2` with v10 did at fifteen times the cost. Inside `deep=4` it's no
 better (+36 ± 347): the network has learned to imitate `deep=4`, and `deep=4` on top of that finds nothing new.
 `deep=2` with dist1 scores 29,638 ± 319, level with `deep=4` on v10 (+107 ± 321, paired) at half the time, and the
-best mean so far. So distillation moves the whole frontier left by about one doubling of search, but not up. The
+best mean so far. So distillation moves the whole frontier left by about one doubling of search, but not up.
+
+A second round (dist2): 800 more games played and labelled by `deep=4` with dist1, then `az fit` from dist1 for
+96,000 steps on all 1.6M training positions from both rounds (held-out rank error 0.0176 to 0.0133). At `look=3` on
+seeds 1–1000 it scores 29,108 ± 151, +142 ± 179 over dist1 and +1,069 ± 181 over v10. At `deep=2` it scores
+29,736 ± 277, the best mean yet but within noise of dist1 (+99 ± 375) and of `deep=4` on v10 (+206 ± 306). The
+cheap player is levelling off about 400 points below the `deep=4` teacher, which is where you'd expect imitation
+to stop. The
 earlier runs with `deep=2` labels (r3, r4) trained online at every generation and found nothing. I haven't separated
 the stronger teacher from the offline fit.
 
