@@ -572,6 +572,7 @@ cheaper. Add rows as they're measured, and replace a score when a player is run 
 | `deep=4 endroll=8,49` | dist2 | 1–400 | 29,708 ± 198 | about 40 | (−47 ± 30 under `deep=4` with dist2) |
 | `deep=4 endroll=15,7,3` | dist2 | 1–40 | 29,068 | about 93 | (−1,116 ± 183 under `deep=4` with dist2) |
 | `deep=4 endroll=8,7,3` | dist2 | 1–40 | 29,522 | about 39 | (−661 ± 137 under `deep=4` with dist2) |
+| `deep=4 danger=14,3,2` | dist2 | 1–400 | **30,042 ± 176** | 54.4 | ★ (+287 ± 130 over `deep=4` with dist2) |
 
 On seeds 1–200 alone `deep=4` with v10 scored 29,531 ± 235, and the 1–200 comparisons above are against that.
 Seeds 201–400 ran lower for every player tried on them, so a 1–200 score isn't directly comparable with a 1–400 one.
@@ -664,3 +665,20 @@ opinion counts for something in the final choice. At A=0.3 with `deep=4` it lost
 pruning, giving head 0 any say over the search makes the player worse.
 Pushing the other way (A=−0.2, away from head 0) was level with plain `deep=4` (+38 ± 271), so there's no gain on
 either side of A=0.
+
+### Searching deeper when the stack is high
+
+Traces of the games that end before 100 lines show the same pattern each time: the stack sits at height 13–15
+(the limit is 15) for 10–20 moves while holes pile up, and the network keeps predicting an ordinary finish (about
+22,900 at height 14 in seed 155, which ends at 3,920). Ordinary games spend about 10% of their moves at height 14
+or more, so searching harder there is cheap.
+
+`danger=H,P,K` searches P pieces ahead, with K replies a piece, whenever the stack is at height H or more.
+`deep=4 danger=14,3,2` scored **30,042 ± 176** on seeds 1–400, +287 ± 130 over plain `deep=4` with dist2 (paired),
+at about 1.7× the time. It rescued 4 of the 10 games that `deep=4` lost before 100 lines (seed 155: 3,920 → 29,820;
+seed 8: 19,660 → 34,520) and created one new one (seed 306: 27,520 → 17,380). The other five end the same way or
+nearly. `danger=14,2,4` plays exactly like plain `deep=4`, as a check.
+
+It's the first player over 30,000 on its largest seed set, though only just: the mean is 0.24 standard errors
+above it.
+

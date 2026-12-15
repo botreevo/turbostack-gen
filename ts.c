@@ -5,6 +5,7 @@
 //     look=K        root candidates searched one piece deeper (default 3; 0 plays greedily by head 0)
 //     endroll=L,N[,K] once L or fewer lines remain, value the shortlist by N rollouts to the end, played greedy by
 //                   head 1, or with K > 0 as look=K
+//     danger=H,P,K  when the stack is H high or more, search P pieces ahead with K replies a piece
 //     blend=A       with deep=, value each candidate as search + A*(head 0 - search)
 //     margin=M      only candidates within M points of the best are searched (voltrevo/turbostack#2)
 //     spatial=F     the residual CNN correction from voltrevo/turbostack#4
@@ -670,6 +671,8 @@ static void rolloutValues(Board *cs, int k, const int *top, float *out) {
 static int plies = 0;
 // end=L,P,K: once L or fewer lines remain (counted before the move), search P pieces ahead with K replies a piece.
 static int endLines = -1, endPlies = 0, endK = 2, curLeft = 130;
+// danger=H,P,K: when the stack is H or higher (before the move), search P pieces ahead with K replies a piece.
+static int dangerH = -1, dangerPlies = 0, dangerK = 2, curHeight = 0;
 static int endRollLines = -1, endRollN = 0, endRollLook = 0;  // endroll=L,N: last L lines valued by N rollouts to the end
 static float blend = 0;  // blend=A: final value = search + A*(head 0 - search)
 static float expectAhead(const Board *c, int d) {
@@ -724,6 +727,15 @@ static int choose(Board *cs, int n) {
     return argmaxf(out, n);
   }
   int endgame = endLines >= 0 && curLeft <= endLines;
+  if (dangerH >= 0 && curHeight >= dangerH) {
+    for (int t = 0; t < k; t++) {
+      Board *c = &cs[top[t]];
+      int keep = deep; deep = dangerK;
+      out[top[t]] = c->finished ? (float)c->score : expectAhead(c, dangerPlies);
+      deep = keep;
+    }
+    return argmaxf(out, n);
+  }
   for (int t = 0; t < k; t++) {
     Board *c = &cs[top[t]];
     if (endgame) {
@@ -900,6 +912,7 @@ static void probeGame(int seed, int every, int N, int R) {
   }
 }
 
+static int traceMoves = 0;
 static void playGame(int seed) {
   Board b; memset(&b, 0, sizeof b); b.linesMax = 130;
   Pieces pc = {(uint32_t)seed};
@@ -910,10 +923,16 @@ static void playGame(int seed) {
     positions++;
     if (b.finished || maxHeight(&b) > 15) break;
     if (positions == 2500) { fprintf(stderr, "trap\n"); exit(3); }
-    curLeft = linesRemaining(&b);
+    curLeft = linesRemaining(&b); curHeight = maxHeight(&b);
     int n = choices(&b, nextPiece(&pc), cs);
     if (n == 0) break;
     b = cs[choose(cs, n)];
+    if (traceMoves) {  // TS_TRACE: one line a move to stderr: seed, position, lines, max height, holes, head 0, head 1
+      int holes = 0;
+      for (int x = 0; x < 10; x++) for (int y = 20 - bitLength(b.cols[x]); y < 20; y++) if (!getCell(&b, y, x)) holes++;
+      float v[2]; valueNetFast(&b, v);
+      fprintf(stderr, "T %d %d %d %d %d %.0f %.0f\n", seed, positions, b.linesCleared, maxHeight(&b), holes, b.score + v[0], b.score + v[1]);
+    }
   }
   printf("%d %d %d %d %d\n", seed, b.score, positions, b.linesCleared, b.tetrises);
   fflush(stdout);
@@ -922,6 +941,7 @@ static void playGame(int seed) {
 #ifndef TS_LIBRARY
 int main(int argc, char **argv) {
   initTables();
+  traceMoves = getenv("TS_TRACE") != NULL;
   if (argc == 6 && !strcmp(argv[1], "label")) {
     // ts label <dual.weights> <compact 200 chars> <linesCleared> <score>: print t2 and t3 for one board
     if (!loadWeights(argv[2], V, 12)) return 1;
@@ -960,6 +980,9 @@ int main(int argc, char **argv) {
     if (!strncmp(argv[i], "look=", 5)) look = atoi(argv[i] + 5);
     else if (!strncmp(argv[i], "margin=", 7)) margin = atoi(argv[i] + 7);
     else if (!strncmp(argv[i], "blend=", 6)) blend = (float)atof(argv[i] + 6);
+    else if (!strncmp(argv[i], "danger=", 7)) {
+      if (sscanf(argv[i] + 7, "%d,%d,%d", &dangerH, &dangerPlies, &dangerK) != 3 || dangerPlies < 1) { fprintf(stderr, "danger=H,P,K\n"); return 1; }
+    }
     else if (!strncmp(argv[i], "endroll=", 8)) {
       if (sscanf(argv[i] + 8, "%d,%d,%d", &endRollLines, &endRollN, &endRollLook) < 2 || endRollN % 7 || endRollN > 4096) { fprintf(stderr, "endroll=L,N[,K] with N a multiple of 7\n"); return 1; }
     }
