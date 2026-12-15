@@ -550,7 +550,7 @@ both stronger and cheaper. Add rows as they're measured.
 | `look=3` | az generation 10 | 28,724 ± 286 | 1.07 | ★ (+134 ± 338: within noise) |
 | `deep=2` | v10 | 29,008 ± 292 | 15.8 | (no longer on the frontier) |
 | `deep=2` | az generation 10 | 29,240 ± 321 | 15.8 | ★ (+233 ± 348: within noise) |
-| `deep=4` | v10 | 29,531 ± 235 | 30.2 | ★ |
+| `deep=4` | v10 | 29,531 ± 235 | 30.2 | (`deep=2` with dist1 is level at half the cost) |
 | `deep=8` | v10 | 29,517 ± 236 | about 150 | |
 | `ply=3` | v10 | 29,419 on seeds 1–79 only | about 260 | |
 | `deep=4 end=15,3,2` | v10 | 29,576 ± 231 | about 53 | (+45 ± 59 over `deep=4`, paired) |
@@ -559,6 +559,7 @@ both stronger and cheaper. Add rows as they're measured.
 | `deep=4 blend=0.3` | v10 | 28,652 ± 300 | about 32 | (−878 ± 299 under `deep=4`, paired) |
 | `deep=4 blend=-0.2` | v10 | 29,568 ± 257 | about 32 | (+38 ± 271 over `deep=4`, paired: within noise) |
 | `look=3` | dist1 | 29,008 ± 300 | 1.07 | ★ (+418 ± 282 over v10 here; +1,054 ± 204 on seeds 201–1000) |
+| `deep=2` | dist1 | 29,638 ± 319 | 15.9 | ★ (+107 ± 321 over `deep=4` with v10, paired; +630 ± 355 over `deep=2` with v10) |
 | `deep=4` | dist1 | 29,567 ± 335 | about 30 | (+36 ± 347 over `deep=4` with v10, paired) |
 
 ### Distilling `deep=4` into the network
@@ -578,7 +579,9 @@ fit brings it to 0.018. In play at `look=3`:
 | 1–1000 | 28,039 ± 147 | 28,966 ± 141 | |
 
 So the one-second player now scores what `deep=2` with v10 did at fifteen times the cost. Inside `deep=4` it's no
-better (+36 ± 347): the network has learned to imitate `deep=4`, and `deep=4` on top of that finds nothing new. The
+better (+36 ± 347): the network has learned to imitate `deep=4`, and `deep=4` on top of that finds nothing new.
+`deep=2` with dist1 scores 29,638 ± 319, level with `deep=4` on v10 (+107 ± 321, paired) at half the time, and the
+best mean so far. So distillation moves the whole frontier left by about one doubling of search, but not up. The
 earlier runs with `deep=2` labels (r3, r4) trained online at every generation and found nothing. I haven't separated
 the stronger teacher from the offline fit.
 
