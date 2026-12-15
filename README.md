@@ -559,7 +559,7 @@ cheaper. Add rows as they're measured, and replace a score when a player is run 
 | `deep=2` | dist2 | 1–200 | 29,736 ± 277 | 16.7 | ★ (+99 ± 375 over dist1) |
 | `deep=4` | v10 | 1–400 | 29,222 ± 174 | 30.2 | |
 | `deep=4` | dist1 | 1–200 | 29,567 ± 335 | about 30 | (+36 ± 347 over v10 on 1–200) |
-| `deep=4` | dist2 | 1–400 | 29,755 ± 198 | 31.9 | ★ (+533 ± 232 over v10) |
+| `deep=4` | dist2 | 1–800 | 29,733 ± 143 | 31.9 | (+533 ± 232 over v10 on 1–400) |
 | `deep=4` | dist3 | 1–400 | 29,634 ± 227 | about 32 | (+411 ± 235 over v10, −121 ± 221 under dist2) |
 | `deep=8` | v10 | 1–200 | 29,517 ± 236 | about 150 | (−14 over `deep=4` with v10 on 1–200) |
 | `ply=3` | v10 | 1–79 | 29,419 | about 260 | (−616 ± 519 under `deep=4` with v10 on 1–79) |
@@ -572,7 +572,7 @@ cheaper. Add rows as they're measured, and replace a score when a player is run 
 | `deep=4 endroll=8,49` | dist2 | 1–400 | 29,708 ± 198 | about 40 | (−47 ± 30 under `deep=4` with dist2) |
 | `deep=4 endroll=15,7,3` | dist2 | 1–40 | 29,068 | about 93 | (−1,116 ± 183 under `deep=4` with dist2) |
 | `deep=4 endroll=8,7,3` | dist2 | 1–40 | 29,522 | about 39 | (−661 ± 137 under `deep=4` with dist2) |
-| `deep=4 danger=14,3,2` | dist2 | 1–400 | **30,042 ± 176** | 54.4 | ★ (+287 ± 130 over `deep=4` with dist2) |
+| `deep=4 danger=14,3,2` | dist2 | 1–800 | 29,849 ± 142 | 54.4 | ★ (+116 ± 85 over `deep=4` with dist2 on 1–800) |
 
 On seeds 1–200 alone `deep=4` with v10 scored 29,531 ± 235, and the 1–200 comparisons above are against that.
 Seeds 201–400 ran lower for every player tried on them, so a 1–200 score isn't directly comparable with a 1–400 one.
@@ -674,11 +674,13 @@ Traces of the games that end before 100 lines show the same pattern each time: t
 or more, so searching harder there is cheap.
 
 `danger=H,P,K` searches P pieces ahead, with K replies a piece, whenever the stack is at height H or more.
-`deep=4 danger=14,3,2` scored **30,042 ± 176** on seeds 1–400, +287 ± 130 over plain `deep=4` with dist2 (paired),
-at about 1.7× the time. It rescued 4 of the 10 games that `deep=4` lost before 100 lines (seed 155: 3,920 → 29,820;
-seed 8: 19,660 → 34,520) and created one new one (seed 306: 27,520 → 17,380). The other five end the same way or
-nearly. `danger=14,2,4` plays exactly like plain `deep=4`, as a check.
+On seeds 1–400, `deep=4 danger=14,3,2` scored 30,042 ± 176, +287 ± 130 over plain `deep=4` with dist2 (paired), at
+about 1.7× the time. It rescued 4 of the 10 games that `deep=4` lost before 100 lines (seed 155: 3,920 → 29,820;
+seed 8: 19,660 → 34,520) and created one new one (seed 306: 27,520 → 17,380). `danger=14,2,4` plays exactly like
+plain `deep=4`, as a check.
 
-It's the first player over 30,000 on its largest seed set, though only just: the mean is 0.24 standard errors
-above it.
+Seeds 401–800 didn't hold that up: −56 ± 108 there. Over 1–800 it scores **29,849 ± 142** against 29,733 ± 143 for
+plain `deep=4` (+116 ± 85, paired), with 22 games ending before 100 lines against 21. So it's at best a small gain,
+and the 30,042 on seeds 1–400 was mostly those seeds being kind to it. Searching deeper at play time catches some
+blowups and causes others.
 
