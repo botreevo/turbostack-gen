@@ -563,6 +563,7 @@ both stronger and cheaper. Add rows as they're measured.
 | `deep=4` | dist1 | 29,567 ± 335 | about 30 | (+36 ± 347 over `deep=4` with v10, paired) |
 | `look=3` | dist2 | 29,214 ± 282 | 1.07 | ★ (seeds 1–1000: 29,108 ± 151, +142 ± 179 over dist1) |
 | `deep=2` | dist2 | 29,736 ± 277 | 16.7 | ★ (+99 ± 375 over dist1, +206 ± 306 over `deep=4` with v10, paired) |
+| `deep=4` | dist2 | 29,835 ± 275 | 31.9 | ★ (+304 ± 310 over `deep=4` with v10, +99 ± 155 over `deep=2` with dist2, paired) |
 
 ### Distilling `deep=4` into the network
 
@@ -590,7 +591,7 @@ A second round (dist2): 800 more games played and labelled by `deep=4` with dist
 seeds 1–1000 it scores 29,108 ± 151, +142 ± 179 over dist1 and +1,069 ± 181 over v10. At `deep=2` it scores
 29,736 ± 277, the best mean yet but within noise of dist1 (+99 ± 375) and of `deep=4` on v10 (+206 ± 306). The
 cheap player is levelling off about 400 points below the `deep=4` teacher, which is where you'd expect imitation
-to stop. The
+to stop. `deep=4` with dist2 scores 29,835 ± 275, the best yet, but only +304 ± 310 over `deep=4` with v10. The
 earlier runs with `deep=2` labels (r3, r4) trained online at every generation and found nothing. I haven't separated
 the stronger teacher from the offline fit.
 
