@@ -539,31 +539,36 @@ and sometimes blows up, probably when its narrow shortlist of 2 misses the only 
 
 ## Compute vs strength
 
-Every player measured so far. The score is on seeds 1–200 with `ts play` (± one standard error), and the time is
-core-seconds a game, measured on seeds 1–8 on one core of an AVX-512 Xeon. ★ marks the frontier: nothing else is
-both stronger and cheaper. Add rows as they're measured.
+Every player measured so far. Each score is over the largest seed set that player has played with `ts play` (±
+one standard error), and the Seeds column says which. Comparisons in the notes are paired over the seeds both
+players share. The time is core-seconds a game, measured on seeds 1–8 on one core of an AVX-512 Xeon ("about"
+means it came from the wall time of a four-core run). ★ marks the frontier: nothing else is both stronger and
+cheaper. Add rows as they're measured, and replace a score when a player is run on more seeds.
 
-| Player | Weights | Score | s/game | |
-|---|---|---:|---:|---|
-| `look=0` (greedy by head 0) | v10 | 24,422 ± 374 | 0.06 | ★ |
-| `look=3` (default) | v10 | 28,590 ± 264 | 1.07 | ★ |
-| `look=3` | az generation 10 | 28,724 ± 286 | 1.07 | ★ (+134 ± 338: within noise) |
-| `deep=2` | v10 | 29,008 ± 292 | 15.8 | (no longer on the frontier) |
-| `deep=2` | az generation 10 | 29,240 ± 321 | 15.8 | ★ (+233 ± 348: within noise) |
-| `deep=4` | v10 | 29,531 ± 235 | 30.2 | (`deep=2` with dist1 is level at half the cost) |
-| `deep=8` | v10 | 29,517 ± 236 | about 150 | |
-| `ply=3` | v10 | 29,419 on seeds 1–79 only | about 260 | |
-| `deep=4 end=15,3,2` | v10 | 29,576 ± 231 | about 53 | (+45 ± 59 over `deep=4`, paired) |
-| `deep=4 margin=300` | v10 | 29,074 ± 276 | about 24 | (−456 ± 147 under `deep=4`, paired) |
-| `deep=4 margin=150` | v10 | 28,419 ± 350 | about 16 | (−1,112 ± 324 under `deep=4`, paired) |
-| `deep=4 blend=0.3` | v10 | 28,652 ± 300 | about 32 | (−878 ± 299 under `deep=4`, paired) |
-| `deep=4 blend=-0.2` | v10 | 29,568 ± 257 | about 32 | (+38 ± 271 over `deep=4`, paired: within noise) |
-| `look=3` | dist1 | 29,008 ± 300 | 1.07 | (+418 ± 282 over v10 here; +1,054 ± 204 on seeds 201–1000) |
-| `deep=2` | dist1 | 29,638 ± 319 | 15.9 | (+107 ± 321 over `deep=4` with v10, paired; +630 ± 355 over `deep=2` with v10) |
-| `deep=4` | dist1 | 29,567 ± 335 | about 30 | (+36 ± 347 over `deep=4` with v10, paired) |
-| `look=3` | dist2 | 29,214 ± 282 | 1.07 | ★ (seeds 1–1000: 29,108 ± 151, +142 ± 179 over dist1) |
-| `deep=2` | dist2 | 29,736 ± 277 | 16.7 | ★ (+99 ± 375 over dist1, +206 ± 306 over `deep=4` with v10, paired) |
-| `deep=4` | dist2 | 29,835 ± 275 | 31.9 | ★ (+304 ± 310 over `deep=4` with v10, +99 ± 155 over `deep=2` with dist2, paired; on seeds 1–400, +533 ± 232 over `deep=4` with v10) |
+| Player | Weights | Seeds | Score | s/game | |
+|---|---|---|---:|---:|---|
+| `look=0` (greedy by head 0) | v10 | 1–200 | 24,422 ± 374 | 0.06 | ★ |
+| `look=3` (default) | v10 | 1–1000 | 28,039 ± 147 | 1.07 | |
+| `look=3` | az generation 10 | 1–200 | 28,724 ± 286 | 1.07 | (+134 ± 338 over v10: within noise) |
+| `look=3` | dist1 | 1–1000 | 28,966 ± 141 | 1.07 | (+927 ± 173 over v10) |
+| `look=3` | dist2 | 1–1000 | 29,108 ± 151 | 1.07 | ★ (+1,069 ± 181 over v10, +142 ± 179 over dist1) |
+| `deep=2` | v10 | 1–200 | 29,008 ± 292 | 15.8 | |
+| `deep=2` | az generation 10 | 1–200 | 29,240 ± 321 | 15.8 | (+233 ± 348 over v10: within noise) |
+| `deep=2` | dist1 | 1–200 | 29,638 ± 319 | 15.9 | (+630 ± 355 over v10) |
+| `deep=2` | dist2 | 1–200 | 29,736 ± 277 | 16.7 | ★ (+99 ± 375 over dist1) |
+| `deep=4` | v10 | 1–400 | 29,222 ± 174 | 30.2 | |
+| `deep=4` | dist1 | 1–200 | 29,567 ± 335 | about 30 | (+36 ± 347 over v10 on 1–200) |
+| `deep=4` | dist2 | 1–400 | 29,755 ± 198 | 31.9 | ★ (+533 ± 232 over v10) |
+| `deep=8` | v10 | 1–200 | 29,517 ± 236 | about 150 | (−14 over `deep=4` with v10 on 1–200) |
+| `ply=3` | v10 | 1–79 | 29,419 | about 260 | (−616 ± 519 under `deep=4` with v10 on 1–79) |
+| `deep=4 end=15,3,2` | v10 | 1–200 | 29,576 ± 231 | about 53 | (+45 ± 59 over `deep=4` with v10) |
+| `deep=4 margin=300` | v10 | 1–200 | 29,074 ± 276 | about 24 | (−456 ± 147 under `deep=4` with v10) |
+| `deep=4 margin=150` | v10 | 1–200 | 28,419 ± 350 | about 16 | (−1,112 ± 324 under `deep=4` with v10) |
+| `deep=4 blend=0.3` | v10 | 1–200 | 28,652 ± 300 | about 32 | (−878 ± 299 under `deep=4` with v10) |
+| `deep=4 blend=-0.2` | v10 | 1–200 | 29,568 ± 257 | about 32 | (+38 ± 271 over `deep=4` with v10: within noise) |
+
+On seeds 1–200 alone `deep=4` with v10 scored 29,531 ± 235, and the 1–200 comparisons above are against that.
+Seeds 201–400 ran lower for every player tried on them, so a 1–200 score isn't directly comparable with a 1–400 one.
 
 ### Distilling `deep=4` into the network
 
