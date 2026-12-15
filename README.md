@@ -548,7 +548,7 @@ both stronger and cheaper. Add rows as they're measured.
 | `look=0` (greedy by head 0) | v10 | 24,422 ± 374 | 0.06 | ★ |
 | `look=3` (default) | v10 | 28,590 ± 264 | 1.07 | ★ |
 | `look=3` | az generation 10 | 28,724 ± 286 | 1.07 | ★ (+134 ± 338: within noise) |
-| `deep=2` | v10 | 29,008 ± 292 | 15.8 | |
+| `deep=2` | v10 | 29,008 ± 292 | 15.8 | (no longer on the frontier) |
 | `deep=2` | az generation 10 | 29,240 ± 321 | 15.8 | ★ (+233 ± 348: within noise) |
 | `deep=4` | v10 | 29,531 ± 235 | 30.2 | ★ |
 | `deep=8` | v10 | 29,517 ± 236 | about 150 | |
@@ -558,6 +558,29 @@ both stronger and cheaper. Add rows as they're measured.
 | `deep=4 margin=150` | v10 | 28,419 ± 350 | about 16 | (−1,112 ± 324 under `deep=4`, paired) |
 | `deep=4 blend=0.3` | v10 | 28,652 ± 300 | about 32 | (−878 ± 299 under `deep=4`, paired) |
 | `deep=4 blend=-0.2` | v10 | 29,568 ± 257 | about 32 | (+38 ± 271 over `deep=4`, paired: within noise) |
+| `look=3` | dist1 | 29,008 ± 300 | 1.07 | ★ (+418 ± 282 over v10 here; +1,054 ± 204 on seeds 201–1000) |
+| `deep=4` | dist1 | 29,567 ± 335 | about 30 | (+36 ± 347 over `deep=4` with v10, paired) |
+
+### Distilling `deep=4` into the network
+
+The first training change here that plays clearly better. Self-play with `AZ_DEEP=1 AZ_K2=4 AZ_EPOCHS=0` plays every
+move by `deep=4` and labels the shortlist (and one random placement) with `deep=4` values, without training: 800
+games, about 1M positions, 2.3 hours on four cores. Then `az fit` from v10 for 48,000 steps (three minutes), with the
+last 200,000 positions held out, and `AZ_OUT` saves the result. That's `weights/dist1.weights`.
+
+Against the `deep=4` labels, v10's held-out rank error is 0.032, twice its error against one-piece labels, and the
+fit brings it to 0.018. In play at `look=3`:
+
+| Seeds | v10 | dist1 | Paired |
+|---|---:|---:|---:|
+| 1–200 | 28,590 ± 264 | 29,008 ± 300 | +418 ± 282 |
+| 201–1000 | 27,902 | 28,956 | +1,054 ± 204 |
+| 1–1000 | 28,039 ± 147 | 28,966 ± 141 | |
+
+So the one-second player now scores what `deep=2` with v10 did at fifteen times the cost. Inside `deep=4` it's no
+better (+36 ± 347): the network has learned to imitate `deep=4`, and `deep=4` on top of that finds nothing new. The
+earlier runs with `deep=2` labels (r3, r4) trained online at every generation and found nothing. I haven't separated
+the stronger teacher from the offline fit.
 
 ### End-game search
 

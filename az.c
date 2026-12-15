@@ -330,7 +330,7 @@ static inline uint64_t xs64(uint64_t *r) { *r ^= *r << 13; *r ^= *r >> 7; *r ^= 
 // The teacher for the decisions picked by AZ_DEEP: two-piece search (teachN 0) or paired rollouts, teachN sequences of
 // teachD pieces shared by every candidate, the first two pieces enumerated and every later depth holding each piece
 // teachN/7 times in a random order (ts's roll=N,D,2b), placed greedily by head 1 and ended with head 1's value.
-static int teachN = 0, teachD = 0;
+static int teachN = 0, teachD = 0, teachK2 = 2;  // AZ_K2: replies a piece for the two-piece teacher
 static float rolloutOne(const Board *c, const unsigned char *seq) {
   Board b = *c, cs[MAXC];
   float last = 0;
@@ -360,7 +360,7 @@ static void makeSequences(unsigned char *seqs, uint64_t *rng) {
 }
 static float teacherValue(const Board *c, const unsigned char *seqs) {
   if (c->finished) return (float)c->score;
-  if (!teachN) return (float)((double)c->score + (double)lookTarget(c, 2));
+  if (!teachN) return (float)((double)c->score + (double)lookTarget(c, teachK2));
   double sum = 0;
   for (int i = 0; i < teachN; i++) sum += rolloutOne(c, seqs + i * 64);
   return (float)(sum / teachN);
@@ -714,7 +714,7 @@ static int run(int generations) {
   int games = envInt("AZ_GAMES", 400), keep = envInt("AZ_KEEP", 4), evalN = envInt("AZ_EVAL", 200);
   double epochs = envDouble("AZ_EPOCHS", 2);
   searchK = envInt("AZ_LOOK", 3); lambda = envDouble("AZ_LAMBDA", .95); explore = envDouble("AZ_EXPLORE", .03);
-  randomExtra = envInt("AZ_RANDOM", 1); deepP = envDouble("AZ_DEEP", 0); shallowRank = envDouble("AZ_SHALLOW", 1);
+  randomExtra = envInt("AZ_RANDOM", 1); deepP = envDouble("AZ_DEEP", 0); teachK2 = envInt("AZ_K2", 2); shallowRank = envDouble("AZ_SHALLOW", 1);
   if (getenv("AZ_TEACH") && (sscanf(getenv("AZ_TEACH"), "%d,%d", &teachN, &teachD) != 2 || teachN % 49 || teachN > 4096 ||
                              teachD < 2 || teachD > 64)) { fprintf(stderr, "AZ_TEACH=N,D: N a multiple of 49, D in 2..64\n"); return 1; }
   lr = envDouble("AZ_LR", 1e-4); batchSize = envInt("AZ_BATCH", 128);
@@ -816,6 +816,7 @@ static long loadSamples(const char *path, Sample **buf, long have) {
 }
 
 // az fit <weights> <held-out samples> <steps> <every> <train samples...>: fit offline, printing held-out errors.
+// AZ_OUT=<path> saves the result.
 static int fit(int argc, char **argv) {
   if (!loadWeights(argv[2], V, 12)) return 1;
   widen();
@@ -844,6 +845,11 @@ static int fit(int argc, char **argv) {
     train(buf, nb, every, 0xF17ull + s, &tr, &tl);
     measure(hold, nh, &r, &l);
     printf("%ld %.5f %.4f %.5f %.4f %.0f\n", s + every, r, l, tr, tl, now() - t0); fflush(stdout);
+  }
+  const char *out = getenv("AZ_OUT");  // save the fitted network (v10's shape only)
+  if (out) {
+    if (HID != 64 || NFEAT) { fprintf(stderr, "AZ_OUT needs HID 64 and NFEAT 0\n"); return 1; }
+    saveWeights(argv[2], out);
   }
   return 0;
 }
