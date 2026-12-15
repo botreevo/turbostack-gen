@@ -553,6 +553,7 @@ cheaper. Add rows as they're measured, and replace a score when a player is run 
 | `look=3` | dist1 | 1–1000 | 28,966 ± 141 | 1.07 | (+927 ± 173 over v10) |
 | `look=3` | dist2 | 1–1000 | 29,108 ± 151 | 1.07 | (+1,069 ± 181 over v10, +142 ± 179 over dist1) |
 | `look=3` | dist3 | 1–1000 | 29,258 ± 142 | 1.07 | ★ (+1,219 ± 180 over v10, +150 ± 173 over dist2) |
+| `look=3` | dist3, 32 channels | 1–1000 | 29,332 ± 145 | about 1.7 | (+73 ± 179 over dist3: within noise) |
 | `deep=2` | v10 | 1–200 | 29,008 ± 292 | 15.8 | |
 | `deep=2` | az generation 10 | 1–200 | 29,240 ± 321 | 15.8 | (+233 ± 348 over v10: within noise) |
 | `deep=2` | dist1 | 1–200 | 29,638 ± 319 | 15.9 | (+630 ± 355 over v10) |
@@ -683,4 +684,14 @@ Seeds 401–800 didn't hold that up: −56 ± 108 there. Over 1–800 it scores 
 plain `deep=4` (+116 ± 85, paired), with 22 games ending before 100 lines against 21. So it's at best a small gain,
 and the 30,042 on seeds 1–400 was mostly those seeds being kind to it. Searching deeper at play time catches some
 blowups and causes others.
+
+### 32 channels in the first convolution
+
+Build ts and az with `-DCH=32` for a first convolution of 32 channels instead of 16. `widen_conv.py` widens a
+16-channel network: the new channels get random kernels and zero outgoing weights, so it plays exactly as before.
+Fitted from dist2 on the same labels and steps as dist3, its held-out rank error ends at 0.01089 against dist3's
+0.01177, 7% lower (training error 0.00942 against 0.01057). That's more than a wider dense layer (2%) or the extra
+input features (3%) gave, so the convolution was a real limit on fitting the labels. It doesn't show up in play:
+`look=3` scores 29,332 ± 145 on seeds 1–1000, +73 ± 179 over dist3 (paired), and every position costs about 1.6×
+as much to value.
 

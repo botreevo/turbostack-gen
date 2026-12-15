@@ -60,7 +60,7 @@ static void saveWeights(const char *tmpl, const char *path) {
 // units (thousands of points), for both heads.
 typedef struct {
   int wr[21];
-  float a[18 * 10 * 16];
+  float a[18 * 10 * CH];
   float joined[640];
   float h1[HID], g2[HID], h2[HID];
   float out[2];
@@ -98,14 +98,14 @@ static void boardFeatures(const uint16_t *rows, float *f) {
 }
 
 // Transposed copies for the backward pass, rebuilt with the fast tables after every step.
-static float K2T[10][32][16];  // rows kernel: [x][o][c]
-static float K4T[18][16][16];  // cols kernel: [y][o][c]
+static float K2T[10][32][CH];  // rows kernel: [x][o][c]
+static float K4T[18][16][CH];  // cols kernel: [y][o][c]
 static float K6T[HID][592];     // dense1, spatial inputs only: [o][i]
 static float K8T[HID][HID];      // dense2: [o][i]
 static void rebuild(void) {
   fastReady = 0; initFast();
-  for (int x = 0; x < 10; x++) for (int o = 0; o < 32; o++) for (int c = 0; c < 16; c++) K2T[x][o][c] = o < 24 ? V[2].data[(x * 16 + c) * 24 + o] : 0;
-  for (int y = 0; y < 18; y++) for (int o = 0; o < 16; o++) for (int c = 0; c < 16; c++) K4T[y][o][c] = V[4].data[(y * 16 + c) * 16 + o];
+  for (int x = 0; x < 10; x++) for (int o = 0; o < 32; o++) for (int c = 0; c < CH; c++) K2T[x][o][c] = o < 24 ? V[2].data[(x * CH + c) * 24 + o] : 0;
+  for (int y = 0; y < 18; y++) for (int o = 0; o < 16; o++) for (int c = 0; c < CH; c++) K4T[y][o][c] = V[4].data[(y * CH + c) * 16 + o];
   for (int o = 0; o < HID; o++) for (int i = 0; i < 592; i++) K6T[o][i] = V[6].data[i * HID + o];
   for (int o = 0; o < HID; o++) for (int i = 0; i < HID; i++) K8T[o][i] = V[8].data[i * HID + o];
 }
@@ -118,17 +118,17 @@ static void forwardCache(const uint16_t *rows, int left, Cache *c) {
   float *a = c->a;
   for (int y = 0; y < 18; y++)
     for (int x = 0; x < 10; x++)
-      for (int h = 0; h < NV16; h++) {
+      for (int h = 0; h < NVC; h++) {
         vec acc = ld(V[1].data + h * VW);
         for (int dy = 0; dy < 4; dy++) acc += ld(T1[dy][(c->wr[y + dy] >> (9 - x)) & 7] + h * VW);
-        st(a + (y * 10 + x) * 16 + h * VW, vlrelu(acc));
+        st(a + (y * 10 + x) * CH + h * VW, vlrelu(acc));
       }
   float *joined = c->joined;
   for (int y = 0; y < 18; y++) {
     vec acc[RP][32 / VW];
     for (int r = 0; r < RP; r++) for (int h = 0; h < 32 / VW; h++) acc[r][h] = (vec){0};
-    const float *ay = a + y * 160;
-    for (int i = 0; i < 160; i += RP)
+    const float *ay = a + y * 10 * CH;
+    for (int i = 0; i < 10 * CH; i += RP)
       for (int r = 0; r < RP; r++) {
         vec v = splat(ay[i + r]);
         for (int h = 0; h < 32 / VW; h++) acc[r][h] += v * ld(W2p + (i + r) * 32 + h * VW);
@@ -146,9 +146,9 @@ static void forwardCache(const uint16_t *rows, int left, Cache *c) {
       vec acc[XB];
       for (int x = 0; x < XB; x++) acc[x] = (vec){0};
       for (int y = 0; y < 18; y++)
-        for (int ch = 0; ch < 16; ch++) {
-          vec w = ld(V[4].data + y * 256 + ch * 16 + h * VW);
-          for (int x = 0; x < XB; x++) acc[x] += splat(a[(y * 10 + x0 + x) * 16 + ch]) * w;
+        for (int ch = 0; ch < CH; ch++) {
+          vec w = ld(V[4].data + (y * CH + ch) * 16 + h * VW);
+          for (int x = 0; x < XB; x++) acc[x] += splat(a[(y * 10 + x0 + x) * CH + ch]) * w;
         }
       for (int x = 0; x < XB; x++) st(joined + 432 + (x0 + x) * 16 + h * VW, vlrelu(acc[x] + ld(V[5].data + h * VW)));
     }
@@ -187,8 +187,8 @@ static void forwardCache(const uint16_t *rows, int left, Cache *c) {
 // accumulated by 3-cell pattern (GT1) and folded into the kernel at the end of a batch.
 typedef struct {
   float *g;              // nParams
-  float G2P[160 * 32];
-  float GT1[4][8][16];
+  float G2P[10 * CH * 32];
+  float GT1[4][8][CH];
 } Grad;
 
 // Add the gradient of 0.5 (e0^2 + e1^2), e = output - target, for one cached sample.
@@ -240,7 +240,7 @@ static void backward(const Cache *c, float e0, float e1, Grad *G) {
     for (int i = 0; i < 592; i += VW) st(dj + i, ld(dj + i) + d * ld(K6T[o] + i));
   }
   for (int i = 0; i < 592; i += VW) st(dj + i, ld(dj + i) * dlrelu(ld(c->joined + i)));  // now pre-activation grads
-  float da[18 * 10 * 16];
+  float da[18 * 10 * CH];
   memset(da, 0, sizeof da);
   // rows: per y, 160 -> 24
   for (int y = 0; y < 18; y++) {
@@ -249,21 +249,21 @@ static void backward(const Cache *c, float e0, float e1, Grad *G) {
     for (int o = 0; o < 24; o++) G3[o] += dr[o];
     vec drv[32 / VW];
     for (int h = 0; h < 32 / VW; h++) drv[h] = ld(dr + h * VW);
-    const float *ay = c->a + y * 160;
-    for (int i = 0; i < 160; i++) {
+    const float *ay = c->a + y * 10 * CH;
+    for (int i = 0; i < 10 * CH; i++) {
       vec v = splat(ay[i]);
       float *w = G->G2P + i * 32;
       for (int h = 0; h < 32 / VW; h++) st(w + h * VW, ld(w + h * VW) + v * drv[h]);
     }
     for (int x = 0; x < 10; x++) {
-      float *dax = da + (y * 10 + x) * 16;
-      vec acc[NV16];
-      for (int h = 0; h < NV16; h++) acc[h] = ld(dax + h * VW);
+      float *dax = da + (y * 10 + x) * CH;
+      vec acc[NVC];
+      for (int h = 0; h < NVC; h++) acc[h] = ld(dax + h * VW);
       for (int o = 0; o < 24; o++) {
         vec d = splat(dr[o]);
-        for (int h = 0; h < NV16; h++) acc[h] += d * ld(K2T[x][o] + h * VW);
+        for (int h = 0; h < NVC; h++) acc[h] += d * ld(K2T[x][o] + h * VW);
       }
-      for (int h = 0; h < NV16; h++) st(dax + h * VW, acc[h]);
+      for (int h = 0; h < NVC; h++) st(dax + h * VW, acc[h]);
     }
   }
   // cols: per x, 288 -> 16
@@ -271,27 +271,27 @@ static void backward(const Cache *c, float e0, float e1, Grad *G) {
     const float *dc = dj + 432 + x * 16;
     for (int h = 0; h < NV16; h++) st(G5 + h * VW, ld(G5 + h * VW) + ld(dc + h * VW));
     for (int y = 0; y < 18; y++) {
-      const float *ayx = c->a + (y * 10 + x) * 16;
-      float *dax = da + (y * 10 + x) * 16;
-      for (int ch = 0; ch < 16; ch++) {
+      const float *ayx = c->a + (y * 10 + x) * CH;
+      float *dax = da + (y * 10 + x) * CH;
+      for (int ch = 0; ch < CH; ch++) {
         vec v = splat(ayx[ch]);
-        float *w = G4 + (y * 16 + ch) * 16;
+        float *w = G4 + (y * CH + ch) * 16;
         for (int h = 0; h < NV16; h++) st(w + h * VW, ld(w + h * VW) + v * ld(dc + h * VW));
       }
-      vec acc[NV16];
-      for (int h = 0; h < NV16; h++) acc[h] = ld(dax + h * VW);
+      vec acc[NVC];
+      for (int h = 0; h < NVC; h++) acc[h] = ld(dax + h * VW);
       for (int o = 0; o < 16; o++) {
         vec d = splat(dc[o]);
-        for (int h = 0; h < NV16; h++) acc[h] += d * ld(K4T[y][o] + h * VW);
+        for (int h = 0; h < NVC; h++) acc[h] += d * ld(K4T[y][o] + h * VW);
       }
-      for (int h = 0; h < NV16; h++) st(dax + h * VW, acc[h]);
+      for (int h = 0; h < NVC; h++) st(dax + h * VW, acc[h]);
     }
   }
   // first convolution, by pattern
   for (int y = 0; y < 18; y++)
     for (int x = 0; x < 10; x++)
-      for (int h = 0; h < NV16; h++) {
-        vec d = ld(da + (y * 10 + x) * 16 + h * VW) * dlrelu(ld(c->a + (y * 10 + x) * 16 + h * VW));
+      for (int h = 0; h < NVC; h++) {
+        vec d = ld(da + (y * 10 + x) * CH + h * VW) * dlrelu(ld(c->a + (y * 10 + x) * CH + h * VW));
         st(G1 + h * VW, ld(G1 + h * VW) + d);
         for (int dy = 0; dy < 4; dy++) {
           float *t = G->GT1[dy][(c->wr[y + dy] >> (9 - x)) & 7] + h * VW;
@@ -304,12 +304,12 @@ static void gradZero(Grad *G) { memset(G->g, 0, sizeof(float) * nParams); memset
 // Fold the padded and per-pattern parts into G->g.
 static void gradFold(Grad *G) {
   float *G0 = G->g + varOff[0], *G2 = G->g + varOff[2];
-  for (int i = 0; i < 160; i++) for (int o = 0; o < 24; o++) G2[i * 24 + o] += G->G2P[i * 32 + o];
+  for (int i = 0; i < 10 * CH; i++) for (int o = 0; o < 24; o++) G2[i * 24 + o] += G->G2P[i * 32 + o];
   for (int dy = 0; dy < 4; dy++)
     for (int pat = 0; pat < 8; pat++)
       for (int dx = 0; dx < 3; dx++)
         if (pat & (4 >> dx))
-          for (int ch = 0; ch < 16; ch++) G0[(dy * 3 + dx) * 16 + ch] += G->GT1[dy][pat][ch];
+          for (int ch = 0; ch < CH; ch++) G0[(dy * 3 + dx) * CH + ch] += G->GT1[dy][pat][ch];
   memset(G->G2P, 0, sizeof G->G2P); memset(G->GT1, 0, sizeof G->GT1);
 }
 
@@ -331,6 +331,10 @@ static inline uint64_t xs64(uint64_t *r) { *r ^= *r << 13; *r ^= *r >> 7; *r ^= 
 // teachD pieces shared by every candidate, the first two pieces enumerated and every later depth holding each piece
 // teachN/7 times in a random order (ts's roll=N,D,2b), placed greedily by head 1 and ended with head 1's value.
 static int teachN = 0, teachD = 0, teachK2 = 2;  // AZ_K2: replies a piece for the two-piece teacher
+// AZ_DANGER=H,P,K: when the stack is H or higher before the move, the teacher searches P pieces ahead with K replies a
+// piece instead (ts's danger=H,P,K).
+static int teachDangerH = -1, teachDangerP = 0;
+static __thread int dangerNow;
 static float rolloutOne(const Board *c, const unsigned char *seq) {
   Board b = *c, cs[MAXC];
   float last = 0;
@@ -360,6 +364,7 @@ static void makeSequences(unsigned char *seqs, uint64_t *rng) {
 }
 static float teacherValue(const Board *c, const unsigned char *seqs) {
   if (c->finished) return (float)c->score;
+  if (dangerNow) return expectAhead(c, teachDangerP);
   if (!teachN) return (float)((double)c->score + (double)lookTarget(c, teachK2));
   double sum = 0;
   for (int i = 0; i < teachN; i++) sum += rolloutOne(c, seqs + i * 64);
@@ -430,6 +435,7 @@ static int selfPlay(uint32_t seed, Sample *out, int *score) {
     if (b.finished || maxHeight(&b) > 15) break;
     int n = choices(&b, nextPiece(&pc), cs);
     if (n == 0) break;
+    dangerNow = teachDangerH >= 0 && maxHeight(&b) >= teachDangerH;
     decide(cs, n, &path[T], &rng);
     b = path[T++].b[0];
   }
@@ -714,7 +720,10 @@ static int run(int generations) {
   int games = envInt("AZ_GAMES", 400), keep = envInt("AZ_KEEP", 4), evalN = envInt("AZ_EVAL", 200);
   double epochs = envDouble("AZ_EPOCHS", 2);
   searchK = envInt("AZ_LOOK", 3); lambda = envDouble("AZ_LAMBDA", .95); explore = envDouble("AZ_EXPLORE", .03);
-  randomExtra = envInt("AZ_RANDOM", 1); deepP = envDouble("AZ_DEEP", 0); teachK2 = envInt("AZ_K2", 2); shallowRank = envDouble("AZ_SHALLOW", 1);
+  randomExtra = envInt("AZ_RANDOM", 1); deepP = envDouble("AZ_DEEP", 0); teachK2 = envInt("AZ_K2", 2);
+  if (getenv("AZ_DANGER") && (sscanf(getenv("AZ_DANGER"), "%d,%d,%d", &teachDangerH, &teachDangerP, &deep) != 3 || teachDangerP < 1)) {
+    fprintf(stderr, "AZ_DANGER=H,P,K\n"); return 1;
+  } shallowRank = envDouble("AZ_SHALLOW", 1);
   if (getenv("AZ_TEACH") && (sscanf(getenv("AZ_TEACH"), "%d,%d", &teachN, &teachD) != 2 || teachN % 49 || teachN > 4096 ||
                              teachD < 2 || teachD > 64)) { fprintf(stderr, "AZ_TEACH=N,D: N a multiple of 49, D in 2..64\n"); return 1; }
   lr = envDouble("AZ_LR", 1e-4); batchSize = envInt("AZ_BATCH", 128);

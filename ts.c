@@ -306,19 +306,23 @@ static inline vec splat(float x) { return (vec){0} + x; }
 static inline vec vmax(vec a, vec b) { ivec m = a > b; return (vec)(((ivec)a & m) | ((ivec)b & ~m)); }
 static inline vec vlrelu(vec x) { return vmax(x, x * 0.01f); }
 #define NV16 (16 / VW)
+#ifndef CH
+#define CH 16   // first-convolution channels
+#endif
+#define NVC (CH / VW)
 
-static float T1[4][8][16];   // conv1: per kernel row, the contribution of each 3-cell pattern
-static float W2p[160 * 32], B3p[32];  // rows kernel and bias padded to 32 outputs
+static float T1[4][8][CH];   // conv1: per kernel row, the contribution of each 3-cell pattern
+static float W2p[10 * CH * 32], B3p[32];  // rows kernel and bias padded to 32 outputs
 static int fastReady = 0;
 static void initFast(void) {
   for (int dy = 0; dy < 4; dy++)
     for (int pat = 0; pat < 8; pat++)
-      for (int c = 0; c < 16; c++) {
+      for (int c = 0; c < CH; c++) {
         float s = 0;
-        for (int dx = 0; dx < 3; dx++) if (pat & (4 >> dx)) s += V[0].data[(dy * 3 + dx) * 16 + c];
+        for (int dx = 0; dx < 3; dx++) if (pat & (4 >> dx)) s += V[0].data[(dy * 3 + dx) * CH + c];
         T1[dy][pat][c] = s;
       }
-  for (int i = 0; i < 160; i++) for (int o = 0; o < 32; o++) W2p[i * 32 + o] = o < 24 ? V[2].data[i * 24 + o] : 0;
+  for (int i = 0; i < 10 * CH; i++) for (int o = 0; o < 32; o++) W2p[i * 32 + o] = o < 24 ? V[2].data[i * 24 + o] : 0;
   for (int o = 0; o < 32; o++) B3p[o] = o < 24 ? V[3].data[o] : 0;
   fastReady = 1;
 }
@@ -328,21 +332,21 @@ static void valueNetFast(const Board *b, float out[2]) {
   int wr[21];  // walled rows, 12 bits: left wall at bit 11, right wall at bit 0; row 20 the floor
   for (int i = 0; i < 20; i++) wr[i] = 0x801 | (b->rows[i] << 1);
   wr[20] = 0xFFF;
-  float a[18 * 10 * 16];
+  float a[18 * 10 * CH];
   for (int y = 0; y < 18; y++)
     for (int x = 0; x < 10; x++)
-      for (int h = 0; h < NV16; h++) {
+      for (int h = 0; h < NVC; h++) {
         vec acc = ld(V[1].data + h * VW);
         for (int dy = 0; dy < 4; dy++) acc += ld(T1[dy][(wr[y + dy] >> (9 - x)) & 7] + h * VW);
-        st(a + (y * 10 + x) * 16 + h * VW, vlrelu(acc));
+        st(a + (y * 10 + x) * CH + h * VW, vlrelu(acc));
       }
   float joined[608];
   // rows: per board row, 160 inputs to 24 outputs (padded to 32)
   for (int y = 0; y < 18; y++) {
     vec acc[RP][32 / VW];
     for (int r = 0; r < RP; r++) for (int h = 0; h < 32 / VW; h++) acc[r][h] = (vec){0};
-    const float *ay = a + y * 160;
-    for (int i = 0; i < 160; i += RP)
+    const float *ay = a + y * 10 * CH;
+    for (int i = 0; i < 10 * CH; i += RP)
       for (int r = 0; r < RP; r++) {
         vec v = splat(ay[i + r]);
         for (int h = 0; h < 32 / VW; h++) acc[r][h] += v * ld(W2p + (i + r) * 32 + h * VW);
@@ -361,9 +365,9 @@ static void valueNetFast(const Board *b, float out[2]) {
       vec acc[XB];
       for (int x = 0; x < XB; x++) acc[x] = (vec){0};
       for (int y = 0; y < 18; y++)
-        for (int c = 0; c < 16; c++) {
-          vec w = ld(V[4].data + y * 256 + c * 16 + h * VW);
-          for (int x = 0; x < XB; x++) acc[x] += splat(a[(y * 10 + x0 + x) * 16 + c]) * w;
+        for (int c = 0; c < CH; c++) {
+          vec w = ld(V[4].data + (y * CH + c) * 16 + h * VW);
+          for (int x = 0; x < XB; x++) acc[x] += splat(a[(y * 10 + x0 + x) * CH + c]) * w;
         }
       for (int x = 0; x < XB; x++) st(joined + 432 + (x0 + x) * 16 + h * VW, vlrelu(acc[x] + ld(V[5].data + h * VW)));
     }
