@@ -608,7 +608,11 @@ training positions from the three rounds (held-out rank error 0.0136 to 0.0118).
 `deep=4` with dist3 scores 29,634 ± 227 on seeds 1–400, −121 ± 221 against dist2. The self-play games (`deep=4`
 with each round's network, exploring 3% of moves, monitor seeds) went 27,402 → 28,045 → 28,444 over the last
 generation of each round, so the labels are coming from a slightly stronger player each time, but `deep=4` itself
-seems to have stopped at about 29,700. The
+seems to have stopped at about 29,700.
+
+Width doesn't look like the limit with these labels either. The same round-3 fit at dense width 128 (`-DHID=128`,
+widened from dist2 by net2net) reaches 0.01152 held out against 0.01177 at width 64: 2%, the same as width bought
+against one-piece labels. `ts` only plays width 64, so it wasn't played. The
 earlier runs with `deep=2` labels (r3, r4) trained online at every generation and found nothing. I haven't separated
 the stronger teacher from the offline fit.
 
