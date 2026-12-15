@@ -568,6 +568,7 @@ cheaper. Add rows as they're measured, and replace a score when a player is run 
 | `deep=4 margin=150` | v10 | 1–200 | 28,419 ± 350 | about 16 | (−1,112 ± 324 under `deep=4` with v10) |
 | `deep=4 blend=0.3` | v10 | 1–200 | 28,652 ± 300 | about 32 | (−878 ± 299 under `deep=4` with v10) |
 | `deep=4 blend=-0.2` | v10 | 1–200 | 29,568 ± 257 | about 32 | (+38 ± 271 over `deep=4` with v10: within noise) |
+| `deep=4 endroll=20,49` | dist2 | 1–400 | 29,274 ± 197 | about 65 | (−481 ± 63 under `deep=4` with dist2) |
 
 On seeds 1–200 alone `deep=4` with v10 scored 29,531 ± 235, and the 1–200 comparisons above are against that.
 Seeds 201–400 ran lower for every player tried on them, so a 1–200 score isn't directly comparable with a 1–400 one.
@@ -615,6 +616,21 @@ widened from dist2 by net2net) reaches 0.01152 held out against 0.01177 at width
 against one-piece labels. `ts` only plays width 64, so it wasn't played. The
 earlier runs with `deep=2` labels (r3, r4) trained online at every generation and found nothing. I haven't separated
 the stronger teacher from the offline fit.
+
+### Where `deep=4` with dist2 loses its points
+
+Over seeds 1–400 it completes 354 games, which average 30,513 at 23.9 tetrises. The other 46 cost 757 points of the
+mean: 25 games ending at 125–129 lines (average 27,903) cost 163, 11 ending at 100–124 (23,613) cost 190, and 10
+ending before 100 lines (14,326) cost 405. So the biggest single share is mid-game blowups, not the end-game.
+
+### End-game rollouts
+
+`endroll=L,N` values the shortlist by N rollouts to the end of the game once L or fewer lines remain, instead of by
+the search: the same piece sequences for every candidate, the first two pieces enumerated, then greedy by head 1
+(`roll=`'s machinery, up to 64 pieces). `deep=4 endroll=20,49` with dist2 scored 29,274 ± 197 on seeds 1–400, −481
+± 63 against plain `deep=4` (paired), at about twice the time. It ended 74 games early against 46. The rollouts
+measure what the greedy rollout player would score from each candidate, and that player is far weaker than
+`deep=4`, so it steers away from positions only a strong player can finish.
 
 ### End-game search
 
