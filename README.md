@@ -426,6 +426,13 @@ More data buys 7%, all of it by 5M. That held-out error is about where the main 
 no better than v10. So I don't expect this one to either, and didn't spend a self-play run finding out. Lowering the
 error against one-piece search seems to have little to do with playing strength past this point.
 
+**Is it short of inputs?** Building az with `-DNFEAT=14` appends hand-made board features to the dense layer's
+input: a one-hot well column (the lowest, rightmost on ties), well depth, rows ready to clear (nine cells full, the
+tenth open from above), holes and maximum height. Their weights start at zero, so the fit starts exactly at v10.
+On the same 5M positions and 96,000 steps it reaches 0.00925 held out, against 0.00954 without them. That's 3%,
+and it was ahead at every checkpoint, but it's the same size as the gains from width and data. The convolutions
+already find most of what these features say. The player doesn't read them, so this is a probe only.
+
 Rollout search makes a poor teacher here. As a player on seeds 1–40, where v10 scores 29,361 one piece ahead and
 29,889 two pieces ahead, `roll=49,6,2b` scores 29,272 and `roll=49,12,2b` 26,627. A greedy head-1 rollout plays
 much worse than the search it's meant to judge.

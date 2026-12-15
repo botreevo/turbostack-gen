@@ -61,10 +61,41 @@ static void saveWeights(const char *tmpl, const char *path) {
 typedef struct {
   int wr[21];
   float a[18 * 10 * 16];
-  float joined[608];
+  float joined[640];
   float h1[HID], g2[HID], h2[HID];
   float out[2];
 } Cache;
+
+
+#ifndef NFEAT
+#define NFEAT 0
+#endif
+#define NIN (595 + NFEAT)
+// Probe features (NFEAT 14): one-hot well column (lowest column, rightmost on ties), well depth, rows ready to clear
+// (nine cells full, the tenth open from above), holes and max height, all scaled to about 0..1.
+static void boardFeatures(const uint16_t *rows, float *f) {
+  int h[10], holes = 0, maxh = 0;
+  for (int x = 0; x < 10; x++) {
+    int top = 20;
+    for (int y = 0; y < 20; y++) if ((rows[y] >> (9 - x)) & 1) { top = y; break; }
+    h[x] = 20 - top;
+    for (int y = top; y < 20; y++) if (!((rows[y] >> (9 - x)) & 1)) holes++;
+    if (h[x] > maxh) maxh = h[x];
+  }
+  int w = 0;
+  for (int x = 1; x < 10; x++) if (h[x] <= h[w]) w = x;
+  int l = w ? h[w - 1] : 20, r = w < 9 ? h[w + 1] : 20;
+  int depth = (l < r ? l : r) - h[w];
+  int ready = 0;
+  for (int y = 0; y < 20; y++) {
+    int filled = __builtin_popcount(rows[y]);
+    if (filled != 9) continue;
+    int gap = 9 - __builtin_ctz((~rows[y]) & 0x3FF);
+    if (20 - y > h[gap]) ready++;
+  }
+  for (int x = 0; x < 10; x++) f[x] = x == w;
+  f[10] = depth / 20.0f; f[11] = ready / 4.0f; f[12] = holes / 20.0f; f[13] = maxh / 20.0f;
+}
 
 // Transposed copies for the backward pass, rebuilt with the fast tables after every step.
 static float K2T[10][32][16];  // rows kernel: [x][o][c]
@@ -124,9 +155,10 @@ static void forwardCache(const uint16_t *rows, int left, Cache *c) {
   joined[592] = (float)left / 130.0f;
   joined[593] = (float)(left < 10 ? left : 10) / 10.0f;
   joined[594] = left <= 4 ? 1.0f : 0.0f;
+  if (NFEAT) boardFeatures(rows, joined + 595);
   vec hh[2][HID / VW];
   for (int q = 0; q < HID / VW; q++) { hh[0][q] = (vec){0}; hh[1][q] = (vec){0}; }
-  for (int i = 0; i < 595; i++) {
+  for (int i = 0; i < NIN; i++) {
     vec v = splat(joined[i]);
     const float *w = V[6].data + i * HID;
     for (int q = 0; q < HID / VW; q++) hh[i & 1][q] += v * ld(w + q * VW);
@@ -196,7 +228,7 @@ static void backward(const Cache *c, float e0, float e1, Grad *G) {
   }
   vec d1[HID / VW];
   for (int q = 0; q < HID / VW; q++) d1[q] = ld(dp1 + q * VW);
-  for (int i = 0; i < 595; i++) {
+  for (int i = 0; i < NIN; i++) {
     vec v = splat(c->joined[i]);
     float *w = G6 + i * HID;
     for (int q = 0; q < HID / VW; q++) st(w + q * VW, ld(w + q * VW) + v * d1[q]);
@@ -787,6 +819,11 @@ static long loadSamples(const char *path, Sample **buf, long have) {
 static int fit(int argc, char **argv) {
   if (!loadWeights(argv[2], V, 12)) return 1;
   widen();
+  if (NFEAT) {  // extra dense1 inputs, zero weights: starts as the loaded network
+    float *w6 = calloc(NIN * V[6].shape[1], 4);
+    memcpy(w6, V[6].data, 4 * 595 * V[6].shape[1]);
+    free(V[6].data); V[6].data = w6; V[6].n = NIN * V[6].shape[1]; V[6].shape[0] = NIN;
+  }
   flattenParams(); rebuild();
   adam.m = calloc(nParams, 4); adam.v = calloc(nParams, 4);
   nThreads = omp_get_max_threads();
