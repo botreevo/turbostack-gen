@@ -3,7 +3,8 @@
 //
 //   ts play  <dual.weights> <from> <to> [opts]   one line a game: seed score positions lines tetrises
 //     look=K        root candidates searched one piece deeper (default 3; 0 plays greedily by head 0)
-//     endroll=L,N   once L or fewer lines remain, value the shortlist by N rollouts to the end (greedy by head 1)
+//     endroll=L,N[,K] once L or fewer lines remain, value the shortlist by N rollouts to the end, played greedy by
+//                   head 1, or with K > 0 as look=K
 //     blend=A       with deep=, value each candidate as search + A*(head 0 - search)
 //     margin=M      only candidates within M points of the best are searched (voltrevo/turbostack#2)
 //     spatial=F     the residual CNN correction from voltrevo/turbostack#4
@@ -603,7 +604,7 @@ static void writeRecord(const Board *b, float score, float target) {
 // the first rollStrat pieces enumerated exactly (so rollN is a multiple of 7^rollStrat) and the rest drawn at random
 // from a stream of the search's own. Each piece is placed greedily by head 1; a sequence is worth the score it reaches
 // plus head 1's value of its last board, or its final score if the game ends.
-static int rollN = 0, rollD = 0, rollStrat = 1, rollBalance = 0;
+static int rollN = 0, rollD = 0, rollStrat = 1, rollBalance = 0, rollLook = 0;  // rollLook K>0: rollouts play look=K
 static uint64_t searchRng = 0x2545F4914F6CDD1Dull;
 static uint32_t srand32(void) { searchRng ^= searchRng << 13; searchRng ^= searchRng >> 7; searchRng ^= searchRng << 17; return (uint32_t)(searchRng >> 32); }
 
@@ -617,6 +618,16 @@ static float rollout(const Board *c, const unsigned char *seq) {
     int n = choices(&b, seq[step], cs);
     if (n == 0) return (float)b.score;
     int best = 0; float bv = -1.0e30f;
+    if (rollLook > 0) {
+      float v[MAXC]; int top[MAXC];
+      for (int j = 0; j < n; j++) v[j] = finalScore(&cs[j], 0);
+      int k = topk(v, n, rollLook, top);
+      for (int t = 0; t < k; t++) {
+        Board *x = &cs[top[t]];
+        float q = x->finished ? (float)x->score : onePiece(x, NULL, NULL, NULL);
+        if (q > bv) { bv = q; best = top[t]; }
+      }
+    } else
     for (int j = 0; j < n; j++) {
       float q = cs[j].finished ? (float)cs[j].score : finalScore(&cs[j], 1);
       if (q > bv) { bv = q; best = j; }
@@ -659,7 +670,7 @@ static void rolloutValues(Board *cs, int k, const int *top, float *out) {
 static int plies = 0;
 // end=L,P,K: once L or fewer lines remain (counted before the move), search P pieces ahead with K replies a piece.
 static int endLines = -1, endPlies = 0, endK = 2, curLeft = 130;
-static int endRollLines = -1, endRollN = 0;  // endroll=L,N: last L lines valued by N rollouts to the end
+static int endRollLines = -1, endRollN = 0, endRollLook = 0;  // endroll=L,N: last L lines valued by N rollouts to the end
 static float blend = 0;  // blend=A: final value = search + A*(head 0 - search)
 static float expectAhead(const Board *c, int d) {
   if (d <= 1) return onePiece(c, NULL, NULL, NULL);
@@ -707,9 +718,9 @@ static int choose(Board *cs, int n) {
     return argmaxf(out, n);
   }
   if (endRollLines >= 0 && curLeft <= endRollLines) {
-    rollN = endRollN; rollD = 64; rollStrat = 2; rollBalance = 1;
+    rollN = endRollN; rollD = 64; rollStrat = endRollN % 49 ? 1 : 2; rollBalance = 1; rollLook = endRollLook;
     rolloutValues(cs, k, top, out);
-    rollN = 0;
+    rollN = 0; rollLook = 0;
     return argmaxf(out, n);
   }
   int endgame = endLines >= 0 && curLeft <= endLines;
@@ -950,7 +961,7 @@ int main(int argc, char **argv) {
     else if (!strncmp(argv[i], "margin=", 7)) margin = atoi(argv[i] + 7);
     else if (!strncmp(argv[i], "blend=", 6)) blend = (float)atof(argv[i] + 6);
     else if (!strncmp(argv[i], "endroll=", 8)) {
-      if (sscanf(argv[i] + 8, "%d,%d", &endRollLines, &endRollN) != 2 || endRollN % 49 || endRollN > 4096) { fprintf(stderr, "endroll=L,N with N a multiple of 49\n"); return 1; }
+      if (sscanf(argv[i] + 8, "%d,%d,%d", &endRollLines, &endRollN, &endRollLook) < 2 || endRollN % 7 || endRollN > 4096) { fprintf(stderr, "endroll=L,N[,K] with N a multiple of 7\n"); return 1; }
     }
     else if (!strncmp(argv[i], "deep=", 5)) deep = atoi(argv[i] + 5);
     else if (!strncmp(argv[i], "ply=", 4)) plies = atoi(argv[i] + 4);

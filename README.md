@@ -569,6 +569,9 @@ cheaper. Add rows as they're measured, and replace a score when a player is run 
 | `deep=4 blend=0.3` | v10 | 1–200 | 28,652 ± 300 | about 32 | (−878 ± 299 under `deep=4` with v10) |
 | `deep=4 blend=-0.2` | v10 | 1–200 | 29,568 ± 257 | about 32 | (+38 ± 271 over `deep=4` with v10: within noise) |
 | `deep=4 endroll=20,49` | dist2 | 1–400 | 29,274 ± 197 | about 65 | (−481 ± 63 under `deep=4` with dist2) |
+| `deep=4 endroll=8,49` | dist2 | 1–400 | 29,708 ± 198 | about 40 | (−47 ± 30 under `deep=4` with dist2) |
+| `deep=4 endroll=15,7,3` | dist2 | 1–40 | 29,068 | about 93 | (−1,116 ± 183 under `deep=4` with dist2) |
+| `deep=4 endroll=8,7,3` | dist2 | 1–40 | 29,522 | about 39 | (−661 ± 137 under `deep=4` with dist2) |
 
 On seeds 1–200 alone `deep=4` with v10 scored 29,531 ± 235, and the 1–200 comparisons above are against that.
 Seeds 201–400 ran lower for every player tried on them, so a 1–200 score isn't directly comparable with a 1–400 one.
@@ -631,6 +634,12 @@ the search: the same piece sequences for every candidate, the first two pieces e
 ± 63 against plain `deep=4` (paired), at about twice the time. It ended 74 games early against 46. The rollouts
 measure what the greedy rollout player would score from each candidate, and that player is far weaker than
 `deep=4`, so it steers away from positions only a strong player can finish.
+
+Over the last 8 lines only (`endroll=8,49`) it's nearly level: −47 ± 30. Playing the rollouts with the strong cheap
+player instead (`endroll=L,N,K` rolls out with `look=K`), seven rollouts a candidate to pay for it, is worse still:
+on seeds 1–40, −1,116 ± 183 over the last 15 lines and −661 ± 137 over the last 8, ending 11 and 10 games early
+against 2. Seven samples are too few: the candidate with the highest noisy estimate tends to be the risky one.
+Rollouts are out.
 
 ### End-game search
 
