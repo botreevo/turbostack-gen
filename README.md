@@ -552,8 +552,9 @@ cheaper. Add rows as they're measured, and replace a score when a player is run 
 | `look=3` | az generation 10 | 1–200 | 28,724 ± 286 | 1.07 | (+134 ± 338 over v10: within noise) |
 | `look=3` | dist1 | 1–1000 | 28,966 ± 141 | 1.07 | (+927 ± 173 over v10) |
 | `look=3` | dist2 | 1–1000 | 29,108 ± 151 | 1.07 | (+1,069 ± 181 over v10, +142 ± 179 over dist1) |
-| `look=3` | dist3 | 1–1000 | 29,258 ± 142 | 1.07 | ★ (+1,219 ± 180 over v10, +150 ± 173 over dist2) |
+| `look=3` | dist3 | 1–1000 | 29,258 ± 142 | 1.07 | (+1,219 ± 180 over v10, +150 ± 173 over dist2) |
 | `look=3` | dist4z | 1–1000 | 29,280 ± 138 | 1.07 | (+22 ± 166 over dist3) |
+| `look=3` | dist5 | 1–1000 | **29,650 ± 122** | 1.07 | ★ (+392 ± 156 over dist3, +370 ± 158 over dist4z) |
 | `look=3` | dist3, 32 channels | 1–1000 | 29,332 ± 145 | about 1.7 | (+73 ± 179 over dist3: within noise) |
 | `deep=2` | v10 | 1–200 | 29,008 ± 292 | 15.8 | |
 | `deep=2` | az generation 10 | 1–200 | 29,240 ± 321 | 15.8 | (+233 ± 348 over v10: within noise) |
@@ -579,6 +580,8 @@ cheaper. Add rows as they're measured, and replace a score when a player is run 
 | `deep=4` | dist5 | 1–800 | **30,173 ± 144** | 34.9 | ★ (+197 ± 156 over dist4z, +440 ± 163 over dist2) |
 | `deep=4 danger=14,3,2` | dist4z | 1–400 | 29,961 ± 208 | 45.5 | (+23 ± 155 over `deep=4` with dist4z) |
 | `deep=4` | dist5, 32 channels | 1–400 | 29,977 ± 192 | 61.0 | (−158 ± 224 under `deep=4` with dist5) |
+| `deep=4` | dist6 | 1–400 | 30,128 ± 246 | 35 | (−8 ± 226 under `deep=4` with dist5) |
+| `deep=4` | dist6a | 1–400 | 30,030 ± 193 | 35 | (−106 ± 205 under `deep=4` with dist5) |
 
 On seeds 1–200 alone `deep=4` with v10 scored 29,531 ± 235, and the 1–200 comparisons above are against that.
 Seeds 201–400 ran lower for every player tried on them, so a 1–200 score isn't directly comparable with a 1–400 one.
@@ -728,4 +731,20 @@ player whose largest seed set puts it over 30,000, by about one standard error.
 The same fit with 32 channels reaches a held-out rank error of 0.0101, 7% lower again, but it doesn't play better:
 `deep=4` with it scores 29,977 ± 192 on seeds 1–400, −158 ± 224 against dist5, at 61 s a game instead of 35.
 So far the lower label error of the wider network hasn't turned into points.
+
+### A sixth round: diminishing returns
+
+From dist5, 800 self-play games labelled by `deep=4 danger=14,3,2` on fresh seeds gave 1,016,000 more positions.
+dist6 is dist5 fitted for 192,000 steps on all 7.0M positions (danger labels counted twice). Its held-out rank error
+barely moves (0.0105–0.0108 across the fit), and `deep=4` with it scores 30,128 ± 246 on seeds 1–400, −8 ± 226
+against dist5. dist6a, dist6 fitted for another 96,000 steps at a fifth of the learning rate, has the lowest held-out
+error so far (0.0104) but plays worse: `look=3` on seeds 1–1000 scores 29,364 ± 149, −286 ± 155 against dist5, with
+47 games ending before 100 lines against 24; `deep=4` on 1–400 is −106 ± 205. So the held-out error has stopped
+predicting play, and dist5 stays the network to use.
+
+### Averaging networks
+
+`ens=FILE` (repeatable, up to three) adds networks to the fast path. The value is the mean of every network's value,
+so the cost a position grows with the count. An ensemble of a network with itself plays the same games as the network
+alone.
 

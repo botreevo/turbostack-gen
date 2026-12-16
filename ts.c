@@ -311,24 +311,32 @@ static inline vec vlrelu(vec x) { return vmax(x, x * 0.01f); }
 #endif
 #define NVC (CH / VW)
 
-static float T1[4][8][CH];   // conv1: per kernel row, the contribution of each 3-cell pattern
-static float W2p[10 * CH * 32], B3p[32];  // rows kernel and bias padded to 32 outputs
-static int fastReady = 0;
-static void initFast(void) {
+// One network's weights and the fast path's tables built from them. ens=FILE adds networks whose values are averaged.
+typedef struct {
+  Var *V;
+  float T1[4][8][CH];   // conv1: per kernel row, the contribution of each 3-cell pattern
+  float W2p[10 * CH * 32], B3p[32];  // rows kernel and bias padded to 32 outputs
+  int ready;
+} Net;
+#define MAXNETS 4
+static Net nets[MAXNETS];
+static int nNets = 1;
+static void initFast(Net *n) {
+  Var *V = n->V;
   for (int dy = 0; dy < 4; dy++)
     for (int pat = 0; pat < 8; pat++)
       for (int c = 0; c < CH; c++) {
         float s = 0;
         for (int dx = 0; dx < 3; dx++) if (pat & (4 >> dx)) s += V[0].data[(dy * 3 + dx) * CH + c];
-        T1[dy][pat][c] = s;
+        n->T1[dy][pat][c] = s;
       }
-  for (int i = 0; i < 10 * CH; i++) for (int o = 0; o < 32; o++) W2p[i * 32 + o] = o < 24 ? V[2].data[i * 24 + o] : 0;
-  for (int o = 0; o < 32; o++) B3p[o] = o < 24 ? V[3].data[o] : 0;
-  fastReady = 1;
+  for (int i = 0; i < 10 * CH; i++) for (int o = 0; o < 32; o++) n->W2p[i * 32 + o] = o < 24 ? V[2].data[i * 24 + o] : 0;
+  for (int o = 0; o < 32; o++) n->B3p[o] = o < 24 ? V[3].data[o] : 0;
+  n->ready = 1;
 }
-static void valueNetFast(const Board *b, float out[2]) {
-  if (b->finished) { out[0] = out[1] = 0; return; }
-  if (!fastReady) initFast();
+static void valueNetOne(Net *n, const Board *b, float out[2]) {
+  if (!n->ready) initFast(n);
+  const Var *V = n->V;
   int wr[21];  // walled rows, 12 bits: left wall at bit 11, right wall at bit 0; row 20 the floor
   for (int i = 0; i < 20; i++) wr[i] = 0x801 | (b->rows[i] << 1);
   wr[20] = 0xFFF;
@@ -337,7 +345,7 @@ static void valueNetFast(const Board *b, float out[2]) {
     for (int x = 0; x < 10; x++)
       for (int h = 0; h < NVC; h++) {
         vec acc = ld(V[1].data + h * VW);
-        for (int dy = 0; dy < 4; dy++) acc += ld(T1[dy][(wr[y + dy] >> (9 - x)) & 7] + h * VW);
+        for (int dy = 0; dy < 4; dy++) acc += ld(n->T1[dy][(wr[y + dy] >> (9 - x)) & 7] + h * VW);
         st(a + (y * 10 + x) * CH + h * VW, vlrelu(acc));
       }
   float joined[608];
@@ -349,11 +357,11 @@ static void valueNetFast(const Board *b, float out[2]) {
     for (int i = 0; i < 10 * CH; i += RP)
       for (int r = 0; r < RP; r++) {
         vec v = splat(ay[i + r]);
-        for (int h = 0; h < 32 / VW; h++) acc[r][h] += v * ld(W2p + (i + r) * 32 + h * VW);
+        for (int h = 0; h < 32 / VW; h++) acc[r][h] += v * ld(n->W2p + (i + r) * 32 + h * VW);
       }
     float tmp[32];
     for (int h = 0; h < 32 / VW; h++) {
-      vec t = ld(B3p + h * VW);
+      vec t = ld(n->B3p + h * VW);
       for (int r = 0; r < RP; r++) t += acc[r][h];
       st(tmp + h * VW, vlrelu(t));
     }
@@ -398,6 +406,16 @@ static void valueNetFast(const Board *b, float out[2]) {
     for (int i = 0; i < 64; i++) s += h2[i] * V[10].data[i * 2 + hd];
     s += V[11].data[hd];
     out[hd] = (float)((double)s * 1000.0);
+  }
+}
+static void valueNetFast(const Board *b, float out[2]) {
+  if (b->finished) { out[0] = out[1] = 0; return; }
+  if (!nets[0].V) nets[0].V = V;
+  valueNetOne(&nets[0], b, out);
+  if (nNets > 1) {
+    float sum[2] = {out[0], out[1]}, o[2];
+    for (int k = 1; k < nNets; k++) { valueNetOne(&nets[k], b, o); sum[0] += o[0]; sum[1] += o[1]; }
+    out[0] = sum[0] / nNets; out[1] = sum[1] / nNets;
   }
 }
 static int useFast = 1;
@@ -994,6 +1012,12 @@ int main(int argc, char **argv) {
     else if (!strncmp(argv[i], "ply=", 4)) plies = atoi(argv[i] + 4);
     else if (!strncmp(argv[i], "end=", 4)) {
       if (sscanf(argv[i] + 4, "%d,%d,%d", &endLines, &endPlies, &endK) != 3 || endPlies < 1) { fprintf(stderr, "end=L,P,K\n"); return 1; }
+    }
+    else if (!strncmp(argv[i], "ens=", 4)) {
+      if (nNets >= MAXNETS) { fprintf(stderr, "at most %d networks\n", MAXNETS); return 1; }
+      Var *w = calloc(12, sizeof(Var));
+      if (!loadWeights(argv[i] + 4, w, 12)) return 1;
+      nets[nNets++].V = w;
     }
     else if (!strncmp(argv[i], "spatial=", 8)) { if (!loadWeights(argv[i] + 8, S, 22)) return 1; haveSpatial = 1; }
     else if (!strncmp(argv[i], "gen=", 4)) genDir = argv[i] + 4;
