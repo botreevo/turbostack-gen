@@ -731,6 +731,23 @@ player whose largest seed set puts it over 30,000, by about one standard error.
 Seeds 1–800 also chose dist5 among the networks tried, so its score there may be flattered. On seeds 801–1600, which no
 choice has used, it scores 30,537 ± 120 (10 games end before 100 lines), and over all 1,600 seeds **30,355 ± 94**.
 
+### Post-mortem of the early endings
+
+19 of the 800 `deep=4` dist5 games on seeds 1–800 end before 100 lines, costing about 500 points of the average. To
+see whether they were savable, `boost=N,M` replays a game exactly up to position N and then searches harder for M
+moves; `boostnet=F` instead plays those moves with another network, as a control. Games saved (100 lines or more), of 19:
+
+| Boosted moves start | `danger=99,4,2` | `danger=99,3,4` | control: dist5b | control: dist4z |
+|---|---|---|---|---|
+| 10 pieces before the end | 3 | 2 | | |
+| 20 pieces before the end | 11 | 8 | 4 | 8 |
+| 30 pieces before the end | 11 | 9 | 9 | 12 |
+
+The control networks are no stronger than dist5 (dist5b is weaker), yet changing the moves 30 pieces out saves as
+many games as searching harder. So most early endings are a bad run of pieces meeting one particular stack: any
+different path through the same pieces usually avoids it. Twenty pieces before the end, 17 of the 19 stacks are
+already 12–15 high. A stronger search buys at most a few of these games, so survival isn't where the next points are.
+
 The same fit with 32 channels reaches a held-out rank error of 0.0101, 7% lower again, but it doesn't play better:
 `deep=4` with it scores 29,977 ± 192 on seeds 1–400, −158 ± 224 against dist5, at 61 s a game instead of 35.
 So far the lower label error of the wider network hasn't turned into points.
