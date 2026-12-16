@@ -748,6 +748,16 @@ many games as searching harder. So most early endings are a bad run of pieces me
 different path through the same pieces usually avoids it. Twenty pieces before the end, 17 of the 19 stacks are
 already 12–15 high. A stronger search buys at most a few of these games, so survival isn't where the next points are.
 
+### How much of dist5 is a lucky fit
+
+`AZ_FITSEED=k` changes the order in which `az fit` draws batches (0, the default, is the old order). Four more fits made
+exactly like dist5 except for that seed reach the same held-out error (0.0106–0.0114) but all play worse with `look=3`
+on seeds 1–1000: −220 ± 152, −380 ± 160, −114 ± 157 and −259 ± 156 against dist5. So the batch order alone moves play
+by a few hundred points, dist5 is the best of five draws, and a single refit losing to it (dist6 above, for instance)
+doesn't show that the change made training worse. Averaging the five fits' weights (`soup.py`) plays like a typical
+fit, not like the best one: −333 ± 159 against dist5, and dist5 averaged with its best rival −145 ± 150. Averaging
+their values (`ens=`) did no better. dist5's score on seeds it wasn't chosen on (above) says its lead is real.
+
 The same fit with 32 channels reaches a held-out rank error of 0.0101, 7% lower again, but it doesn't play better:
 `deep=4` with it scores 29,977 ± 192 on seeds 1–400, −158 ± 224 against dist5, at 61 s a game instead of 35.
 So far the lower label error of the wider network hasn't turned into points.
