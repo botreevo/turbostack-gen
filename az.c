@@ -719,6 +719,7 @@ static int run(int generations) {
 
   int games = envInt("AZ_GAMES", 400), keep = envInt("AZ_KEEP", 4), evalN = envInt("AZ_EVAL", 200);
   double epochs = envDouble("AZ_EPOCHS", 2);
+  uint32_t seedBase = (uint32_t)envInt("AZ_SEED", 10000000);  // self-play game g of generation gen: seedBase + gen*100000 + g
   searchK = envInt("AZ_LOOK", 3); lambda = envDouble("AZ_LAMBDA", .95); explore = envDouble("AZ_EXPLORE", .03);
   randomExtra = envInt("AZ_RANDOM", 1); deepP = envDouble("AZ_DEEP", 0); teachK2 = envInt("AZ_K2", 2);
   if (getenv("AZ_DANGER") && (sscanf(getenv("AZ_DANGER"), "%d,%d,%d", &teachDangerH, &teachDangerP, &deep) != 3 || teachDangerP < 1)) {
@@ -744,7 +745,7 @@ static int run(int generations) {
     for (int g = 0; g < games; g++) {
       Sample *mine = per + MAXK * 2500 * (size_t)omp_get_thread_num();
       int score;
-      int m = selfPlay(10000000u + (uint32_t)gen * 100000u + (uint32_t)g, mine, &score);
+      int m = selfPlay(seedBase + (uint32_t)gen * 100000u + (uint32_t)g, mine, &score);
       scoreSum += score;
 #pragma omp critical
       {

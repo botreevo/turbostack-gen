@@ -575,7 +575,8 @@ cheaper. Add rows as they're measured, and replace a score when a player is run 
 | `deep=4 endroll=15,7,3` | dist2 | 1–40 | 29,068 | about 93 | (−1,116 ± 183 under `deep=4` with dist2) |
 | `deep=4 endroll=8,7,3` | dist2 | 1–40 | 29,522 | about 39 | (−661 ± 137 under `deep=4` with dist2) |
 | `deep=4 danger=14,3,2` | dist2 | 1–800 | 29,849 ± 142 | 54.4 | (+116 ± 85 over `deep=4` with dist2 on 1–800) |
-| `deep=4` | dist4z | 1–800 | **29,976 ± 145** | 33.9 | ★ (+243 ± 163 over `deep=4` with dist2, +127 ± 163 over `danger=14,3,2` with dist2) |
+| `deep=4` | dist4z | 1–800 | **29,976 ± 145** | 33.9 | (+243 ± 163 over `deep=4` with dist2, +127 ± 163 over `danger=14,3,2` with dist2) |
+| `deep=4` | dist5 | 1–800 | **30,173 ± 144** | 34.9 | ★ (+197 ± 156 over dist4z, +440 ± 163 over dist2) |
 | `deep=4 danger=14,3,2` | dist4z | 1–400 | 29,961 ± 208 | 45.5 | (+23 ± 155 over `deep=4` with dist4z) |
 
 On seeds 1–200 alone `deep=4` with v10 scored 29,531 ± 235, and the 1–200 comparisons above are against that.
@@ -711,4 +712,17 @@ seeds 1–800: +243 ± 163 over `deep=4` with dist2 and +127 ± 163 over the dan
 `deep=4`. So the network has picked up some of what the danger search knew, though not significantly yet.
 Adding the danger search on top of dist4z gains nothing more (+23 ± 155 over plain `deep=4` with dist4z on seeds
 1–400, with 13 games ending before 100 lines against 9), so the two don't stack.
+
+### A fifth round: more labels from dist4z
+
+With `AZ_SEED` set, az's self-play uses seeds no earlier round used. From dist4z, 400 games labelled by plain
+`deep=4` and 400 by `deep=4 danger=14,3,2` gave 1,027,000 more positions. dist5 is dist4z fitted for 144,000 steps on
+everything so far (5.0M positions, the danger labels counted twice). Its held-out rank error is 0.0108, against
+0.0118 for dist3 and 0.0122 for dist4z on the same positions.
+
+`deep=4` with dist5 scores **30,173 ± 144** on seeds 1–800 (30,136 on 1–400, 30,211 on 401–800), +197 ± 156 over
+dist4z and +440 ± 163 over dist2, paired. 19 games end before 100 lines, against 22 with dist4z. It's the first
+player whose largest seed set puts it over 30,000, by about one standard error.
+
+The same fit with 32 channels reaches a held-out rank error of 0.0101, 7% lower again.
 
