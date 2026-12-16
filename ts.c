@@ -6,7 +6,7 @@
 //     endroll=L,N[,K] once L or fewer lines remain, value the shortlist by N rollouts to the end, played greedy by
 //                   head 1, or with K > 0 as look=K
 //     danger=H,P,K  when the stack is H high or more, search P pieces ahead with K replies a piece
-//     boost=N       from position N on, the danger search on every move (with danger=H,P,K; for post-mortems)
+//     boost=N[,M]   from position N on (for M moves), the danger search on every move (with danger=H,P,K; for post-mortems)
 //     blend=A       with deep=, value each candidate as search + A*(head 0 - search)
 //     margin=M      only candidates within M points of the best are searched (voltrevo/turbostack#2)
 //     spatial=F     the residual CNN correction from voltrevo/turbostack#4
@@ -936,7 +936,7 @@ static void probeGame(int seed, int every, int N, int R) {
 }
 
 static int traceMoves = 0;
-static int boostFrom = 0;
+static int boostFrom = 0, boostFor = 1 << 30;
 static void playGame(int seed) {
   Board b; memset(&b, 0, sizeof b); b.linesMax = 130;
   Pieces pc = {(uint32_t)seed};
@@ -948,7 +948,7 @@ static void playGame(int seed) {
     if (b.finished || maxHeight(&b) > 15) break;
     if (positions == 2500) { fprintf(stderr, "trap\n"); exit(3); }
     curLeft = linesRemaining(&b); curHeight = maxHeight(&b);
-    if (boostFrom > 0 && positions >= boostFrom) curHeight = 99;  // boost=N: the danger search on every move from position N
+    if (boostFrom > 0 && positions >= boostFrom && positions < boostFrom + boostFor) curHeight = 99;  // boost=N[,M]: the danger search on every move from position N (for M moves)
     int n = choices(&b, nextPiece(&pc), cs);
     if (n == 0) break;
     b = cs[choose(cs, n)];
@@ -1016,7 +1016,7 @@ int main(int argc, char **argv) {
     else if (!strncmp(argv[i], "end=", 4)) {
       if (sscanf(argv[i] + 4, "%d,%d,%d", &endLines, &endPlies, &endK) != 3 || endPlies < 1) { fprintf(stderr, "end=L,P,K\n"); return 1; }
     }
-    else if (!strncmp(argv[i], "boost=", 6)) boostFrom = atoi(argv[i] + 6);
+    else if (!strncmp(argv[i], "boost=", 6)) sscanf(argv[i] + 6, "%d,%d", &boostFrom, &boostFor);
     else if (!strncmp(argv[i], "ens=", 4)) {
       if (nNets >= MAXNETS) { fprintf(stderr, "at most %d networks\n", MAXNETS); return 1; }
       Var *w = calloc(12, sizeof(Var));
