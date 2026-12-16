@@ -578,6 +578,7 @@ cheaper. Add rows as they're measured, and replace a score when a player is run 
 | `deep=4` | dist4z | 1–800 | **29,976 ± 145** | 33.9 | (+243 ± 163 over `deep=4` with dist2, +127 ± 163 over `danger=14,3,2` with dist2) |
 | `deep=4` | dist5 | 1–800 | **30,173 ± 144** | 34.9 | ★ (+197 ± 156 over dist4z, +440 ± 163 over dist2) |
 | `deep=4 danger=14,3,2` | dist4z | 1–400 | 29,961 ± 208 | 45.5 | (+23 ± 155 over `deep=4` with dist4z) |
+| `deep=4` | dist5, 32 channels | 1–400 | 29,977 ± 192 | 61.0 | (−158 ± 224 under `deep=4` with dist5) |
 
 On seeds 1–200 alone `deep=4` with v10 scored 29,531 ± 235, and the 1–200 comparisons above are against that.
 Seeds 201–400 ran lower for every player tried on them, so a 1–200 score isn't directly comparable with a 1–400 one.
@@ -724,5 +725,7 @@ everything so far (5.0M positions, the danger labels counted twice). Its held-ou
 dist4z and +440 ± 163 over dist2, paired. 19 games end before 100 lines, against 22 with dist4z. It's the first
 player whose largest seed set puts it over 30,000, by about one standard error.
 
-The same fit with 32 channels reaches a held-out rank error of 0.0101, 7% lower again.
+The same fit with 32 channels reaches a held-out rank error of 0.0101, 7% lower again, but it doesn't play better:
+`deep=4` with it scores 29,977 ± 192 on seeds 1–400, −158 ± 224 against dist5, at 61 s a game instead of 35.
+So far the lower label error of the wider network hasn't turned into points.
 
