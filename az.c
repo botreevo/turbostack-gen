@@ -103,7 +103,7 @@ static float K4T[18][16][CH];  // cols kernel: [y][o][c]
 static float K6T[HID][592];     // dense1, spatial inputs only: [o][i]
 static float K8T[HID][HID];      // dense2: [o][i]
 static void rebuild(void) {
-  fastReady = 0; initFast();
+  nets[0].V = V; initFast(&nets[0]);
   for (int x = 0; x < 10; x++) for (int o = 0; o < 32; o++) for (int c = 0; c < CH; c++) K2T[x][o][c] = o < 24 ? V[2].data[(x * CH + c) * 24 + o] : 0;
   for (int y = 0; y < 18; y++) for (int o = 0; o < 16; o++) for (int c = 0; c < CH; c++) K4T[y][o][c] = V[4].data[(y * CH + c) * 16 + o];
   for (int o = 0; o < HID; o++) for (int i = 0; i < 592; i++) K6T[o][i] = V[6].data[i * HID + o];
@@ -120,7 +120,7 @@ static void forwardCache(const uint16_t *rows, int left, Cache *c) {
     for (int x = 0; x < 10; x++)
       for (int h = 0; h < NVC; h++) {
         vec acc = ld(V[1].data + h * VW);
-        for (int dy = 0; dy < 4; dy++) acc += ld(T1[dy][(c->wr[y + dy] >> (9 - x)) & 7] + h * VW);
+        for (int dy = 0; dy < 4; dy++) acc += ld(nets[0].T1[dy][(c->wr[y + dy] >> (9 - x)) & 7] + h * VW);
         st(a + (y * 10 + x) * CH + h * VW, vlrelu(acc));
       }
   float *joined = c->joined;
@@ -131,11 +131,11 @@ static void forwardCache(const uint16_t *rows, int left, Cache *c) {
     for (int i = 0; i < 10 * CH; i += RP)
       for (int r = 0; r < RP; r++) {
         vec v = splat(ay[i + r]);
-        for (int h = 0; h < 32 / VW; h++) acc[r][h] += v * ld(W2p + (i + r) * 32 + h * VW);
+        for (int h = 0; h < 32 / VW; h++) acc[r][h] += v * ld(nets[0].W2p + (i + r) * 32 + h * VW);
       }
     float tmp[32];
     for (int h = 0; h < 32 / VW; h++) {
-      vec t = ld(B3p + h * VW);
+      vec t = ld(nets[0].B3p + h * VW);
       for (int r = 0; r < RP; r++) t += acc[r][h];
       st(tmp + h * VW, vlrelu(t));
     }
@@ -598,7 +598,7 @@ static void measure(const Sample *buf, long n, double *rank, double *level) {
 static void widen(void);
 static int check(const char *weights) {
   if (!loadWeights(weights, V, 12)) return 1;
-  fastReady = 0; initFast();
+  nets[0].V = V; initFast(&nets[0]);
   // a few boards from a real game, valued by ts's own code with the unwidened weights
   static Sample xs[MAXK * 2500]; int score;
   int m = selfPlay(7, xs, &score);
@@ -851,8 +851,9 @@ static int fit(int argc, char **argv) {
   double r, l, tr = 0, tl = 0, t0 = now();
   measure(hold, nh, &r, &l);
   printf("0 %.5f %.4f - - 0\n", r, l); fflush(stdout);
+  uint64_t fitSeed = 0xF17ull + 0x100000000ull * (uint64_t)envInt("AZ_FITSEED", 0);  // batch order; 0 is the original
   for (long s = 0; s < steps; s += every) {
-    train(buf, nb, every, 0xF17ull + s, &tr, &tl);
+    train(buf, nb, every, fitSeed + s, &tr, &tl);
     measure(hold, nh, &r, &l);
     printf("%ld %.5f %.4f %.5f %.4f %.0f\n", s + every, r, l, tr, tl, now() - t0); fflush(stdout);
   }
