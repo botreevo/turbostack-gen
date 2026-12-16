@@ -576,6 +576,7 @@ cheaper. Add rows as they're measured, and replace a score when a player is run 
 | `deep=4 endroll=8,7,3` | dist2 | 1–40 | 29,522 | about 39 | (−661 ± 137 under `deep=4` with dist2) |
 | `deep=4 danger=14,3,2` | dist2 | 1–800 | 29,849 ± 142 | 54.4 | (+116 ± 85 over `deep=4` with dist2 on 1–800) |
 | `deep=4` | dist4z | 1–800 | **29,976 ± 145** | 33.9 | ★ (+243 ± 163 over `deep=4` with dist2, +127 ± 163 over `danger=14,3,2` with dist2) |
+| `deep=4 danger=14,3,2` | dist4z | 1–400 | 29,961 ± 208 | 45.5 | (+23 ± 155 over `deep=4` with dist4z) |
 
 On seeds 1–200 alone `deep=4` with v10 scored 29,531 ± 235, and the 1–200 comparisons above are against that.
 Seeds 201–400 ran lower for every player tried on them, so a 1–200 score isn't directly comparable with a 1–400 one.
@@ -708,4 +709,6 @@ twice.
 `look=3` with it is unchanged (+22 ± 166 over dist3 on seeds 1–1000). `deep=4` with it scores **29,976 ± 145** on
 seeds 1–800: +243 ± 163 over `deep=4` with dist2 and +127 ± 163 over the danger player, at the cost of plain
 `deep=4`. So the network has picked up some of what the danger search knew, though not significantly yet.
+Adding the danger search on top of dist4z gains nothing more (+23 ± 155 over plain `deep=4` with dist4z on seeds
+1–400, with 13 games ending before 100 lines against 9), so the two don't stack.
 
