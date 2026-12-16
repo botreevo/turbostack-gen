@@ -740,11 +740,13 @@ barely moves (0.0105–0.0108 across the fit), and `deep=4` with it scores 30,12
 against dist5. dist6a, dist6 fitted for another 96,000 steps at a fifth of the learning rate, has the lowest held-out
 error so far (0.0104) but plays worse: `look=3` on seeds 1–1000 scores 29,364 ± 149, −286 ± 155 against dist5, with
 47 games ending before 100 lines against 24; `deep=4` on 1–400 is −106 ± 205. So the held-out error has stopped
-predicting play, and dist5 stays the network to use.
+predicting play, and dist5 stays the network to use. Two refits from dist5 with every label counted once didn't change that:
+at the usual learning rate `look=3` scores −66 ± 156 against dist5 on seeds 1–1000, and at 3e-5 +16 ± 146.
 
 ### Averaging networks
 
 `ens=FILE` (repeatable, up to three) adds networks to the fast path. The value is the mean of every network's value,
 so the cost a position grows with the count. An ensemble of a network with itself plays the same games as the network
-alone.
+alone. Averaging dist5 with weaker networks doesn't help: `look=3` on seeds 1–1000 with dist5 and dist4z
+scores −50 ± 143 against dist5 alone, and with dist3 added −168 ± 153.
 
