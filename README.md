@@ -553,6 +553,7 @@ cheaper. Add rows as they're measured, and replace a score when a player is run 
 | `look=3` | dist1 | 1–1000 | 28,966 ± 141 | 1.07 | (+927 ± 173 over v10) |
 | `look=3` | dist2 | 1–1000 | 29,108 ± 151 | 1.07 | (+1,069 ± 181 over v10, +142 ± 179 over dist1) |
 | `look=3` | dist3 | 1–1000 | 29,258 ± 142 | 1.07 | ★ (+1,219 ± 180 over v10, +150 ± 173 over dist2) |
+| `look=3` | dist4z | 1–1000 | 29,280 ± 138 | 1.07 | (+22 ± 166 over dist3) |
 | `look=3` | dist3, 32 channels | 1–1000 | 29,332 ± 145 | about 1.7 | (+73 ± 179 over dist3: within noise) |
 | `deep=2` | v10 | 1–200 | 29,008 ± 292 | 15.8 | |
 | `deep=2` | az generation 10 | 1–200 | 29,240 ± 321 | 15.8 | (+233 ± 348 over v10: within noise) |
@@ -573,7 +574,8 @@ cheaper. Add rows as they're measured, and replace a score when a player is run 
 | `deep=4 endroll=8,49` | dist2 | 1–400 | 29,708 ± 198 | about 40 | (−47 ± 30 under `deep=4` with dist2) |
 | `deep=4 endroll=15,7,3` | dist2 | 1–40 | 29,068 | about 93 | (−1,116 ± 183 under `deep=4` with dist2) |
 | `deep=4 endroll=8,7,3` | dist2 | 1–40 | 29,522 | about 39 | (−661 ± 137 under `deep=4` with dist2) |
-| `deep=4 danger=14,3,2` | dist2 | 1–800 | 29,849 ± 142 | 54.4 | ★ (+116 ± 85 over `deep=4` with dist2 on 1–800) |
+| `deep=4 danger=14,3,2` | dist2 | 1–800 | 29,849 ± 142 | 54.4 | (+116 ± 85 over `deep=4` with dist2 on 1–800) |
+| `deep=4` | dist4z | 1–800 | **29,976 ± 145** | 33.9 | ★ (+243 ± 163 over `deep=4` with dist2, +127 ± 163 over `danger=14,3,2` with dist2) |
 
 On seeds 1–200 alone `deep=4` with v10 scored 29,531 ± 235, and the 1–200 comparisons above are against that.
 Seeds 201–400 ran lower for every player tried on them, so a 1–200 score isn't directly comparable with a 1–400 one.
@@ -694,4 +696,16 @@ Fitted from dist2 on the same labels and steps as dist3, its held-out rank error
 input features (3%) gave, so the convolution was a real limit on fitting the labels. It doesn't show up in play:
 `look=3` scores 29,332 ± 145 on seeds 1–1000, +73 ± 179 over dist3 (paired), and every position costs about 1.6×
 as much to value.
+
+### Teaching the network the danger search
+
+`AZ_DANGER=H,P,K` makes az's teacher search like ts's `danger=H,P,K`. 400 self-play games played and labelled by
+`deep=4 danger=14,3,2` from dist2 gave 503,635 positions (a third round was lost to a restart). The labels disagree
+with dist2 more than plain `deep=4` labels did (held-out rank error 0.0179–0.0215 against 0.0154), mostly on the high
+stacks. dist4z is dist2 fitted for 96,000 steps on all the `deep=4` labels plus these, the danger labels counted
+twice.
+
+`look=3` with it is unchanged (+22 ± 166 over dist3 on seeds 1–1000). `deep=4` with it scores **29,976 ± 145** on
+seeds 1–800: +243 ± 163 over `deep=4` with dist2 and +127 ± 163 over the danger player, at the cost of plain
+`deep=4`. So the network has picked up some of what the danger search knew, though not significantly yet.
 
