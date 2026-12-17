@@ -7,7 +7,8 @@
 //                   head 1, or with K > 0 as look=K
 //     danger=H,P,K  when the stack is H high or more, search P pieces ahead with K replies a piece
 //     boost=N[,M]   from position N on (for M moves), the danger search on every move
-//     holepen=P     P points off a move for each hole it adds (root only)
+//     holepen=P     P points off a move for each hole it adds (root only; negative for a bonus)
+//     burnpen=P     P points off a move for each line it clears without a tetris (root only)
 //     boostnet=F    with boost=: on boosted moves use network F instead of the danger search (a control) (with danger=H,P,K; for post-mortems)
 //     blend=A       with deep=, value each candidate as search + A*(head 0 - search)
 //     margin=M      only candidates within M points of the best are searched (voltrevo/turbostack#2)
@@ -729,13 +730,16 @@ static float expectAhead(const Board *c, int d) {
 static float holePen = 0;
 static int curHoles = 0;
 static int countHoles(const Board *b);
+static float burnPen = 0;   // burnpen=P: P points off a candidate for each line it clears without a tetris
+static int curLines = 0;
 static float holePenalty(const Board *c) {
-  if (holePen == 0) return 0;
-  int d = countHoles(c) - curHoles;
-  return d > 0 ? holePen * d : 0;
+  float p = 0;
+  if (holePen != 0) { int d = countHoles(c) - curHoles; if (d > 0) p += holePen * d; }
+  if (burnPen != 0) { int k = c->linesCleared - curLines; if (k > 0 && k < 4) p += burnPen * k; }
+  return p;
 }
 static int argmaxPen(float *out, Board *cs, int n) {
-  if (holePen != 0) for (int i = 0; i < n; i++) if (out[i] > -1.0e29f) out[i] -= holePenalty(&cs[i]);
+  if (holePen != 0 || burnPen != 0) for (int i = 0; i < n; i++) if (out[i] > -1.0e29f) out[i] -= holePenalty(&cs[i]);
   return argmaxf(out, n);
 }
 static int choose(Board *cs, int n) {
@@ -972,6 +976,7 @@ static void playGame(int seed) {
     if (positions == 2500) { fprintf(stderr, "trap\n"); exit(3); }
     curLeft = linesRemaining(&b); curHeight = maxHeight(&b);
     if (holePen != 0) curHoles = countHoles(&b);
+    curLines = b.linesCleared;
     boostNow = boostFrom > 0 && positions >= boostFrom && positions < boostFrom + boostFor;
     if (boostNow && !boostNet.V) curHeight = 99;  // boost=N[,M]: the danger search on every move from position N (for M moves)
     int piece = nextPiece(&pc);
@@ -1063,6 +1068,7 @@ int main(int argc, char **argv) {
       boostNet.V = calloc(12, sizeof(Var));
       if (!loadWeights(argv[i] + 9, boostNet.V, 12)) return 1;
     }
+    else if (!strncmp(argv[i], "burnpen=", 8)) burnPen = (float)atof(argv[i] + 8);
     else if (!strncmp(argv[i], "holepen=", 8)) holePen = (float)atof(argv[i] + 8);
     else if (!strncmp(argv[i], "ens=", 4)) {
       if (nNets >= MAXNETS) { fprintf(stderr, "at most %d networks\n", MAXNETS); return 1; }

@@ -782,6 +782,12 @@ hole that the network valued less than 50 points lower. But steering away from h
 points off a move for each hole it adds, costs `look=3` 1,134 ± 170 at P = 50 and 6,327 ± 255 at P = 400 on seeds
 1–1000, with fewer tetrises and more early endings. The holes the network makes are mostly worth making.
 
+The other direction loses too, so this isn't a bias with a known sign: a bonus for each hole (`holepen=-15`) costs
+384 ± 134, and `holepen=-30` 2,727 ± 154. `burnpen=P` takes P points off a move for each line it clears without a
+tetris: `burnpen=15` costs 309 ± 139, `burnpen=30` 423 ± 167, and the bonus `burnpen=-15` 129 ± 124. dist5's root
+values sit at the best point along both corrections, so the losses in the table above are what this player pays for
+playing for tetrises without a preview, not a mistake a play-time correction can remove.
+
 The same fit with 32 channels reaches a held-out rank error of 0.0101, 7% lower again, but it doesn't play better:
 `deep=4` with it scores 29,977 ± 192 on seeds 1–400, −158 ± 224 against dist5, at 61 s a game instead of 35.
 So far the lower label error of the wider network hasn't turned into points.
