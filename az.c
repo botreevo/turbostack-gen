@@ -780,7 +780,8 @@ static int run(int generations) {
     long steps = (long)(epochs * nFresh / (batchSize * 4.0));  // about four boards a group
     train(buf, nBuf, steps, 0xC0FFEEull + gen, &rank, &level);
     free(buf);
-    // 4. evaluate on fixed held-out seeds and save
+    // 4. evaluate on fixed held-out seeds and save (the last column is the time without this evaluation)
+    double tTrain = now() - t0;
     double es = 0, es2 = 0;
 #pragma omp parallel for schedule(dynamic) reduction(+ : es, es2)
     for (int i = 0; i < evalN; i++) { double s = evalGame(100001 + i); es += s; es2 += s * s; }
@@ -790,7 +791,7 @@ static int run(int generations) {
     pathIn(p, sizeof p, "latest.weights"); saveWeights(tmpl, p);
     saveAdam();
     writeInt("gen", gen + 1);
-    printf("%d %.1f %ld %ld %.4f %.4f %.4f %.4f %.1f %.1f %.0f\n", gen + 1, scoreSum / games, nFresh, nBuf, preRank, preLevel, rank, level, em, ese, now() - t0);
+    printf("%d %.1f %ld %ld %.4f %.4f %.4f %.4f %.1f %.1f %.0f %.1f\n", gen + 1, scoreSum / games, nFresh, nBuf, preRank, preLevel, rank, level, em, ese, now() - t0, tTrain);
     fflush(stdout);
   }
   return 0;
