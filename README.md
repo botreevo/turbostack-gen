@@ -847,7 +847,7 @@ weights:
 | minutes | 5 | 10 | 20 | 40 | 60 | 80 |
 |---|---|---|---|---|---|---|
 | phase 1: greedy TD(0.95) | 7,564 | 14,230 | 16,282 | 19,818 | | |
-| phase 2: + expected backup, TD(0) | | | | | 22,064 | 22,761 (mean of last 1,000 games) |
+| phase 2: + expected backup, TD(0) | | | | | 22,631 | 22,761 (mean of last 1,000 games) |
 
 Phase 2 bootstraps each afterstate from its value averaged over the 7 next pieces (`AZ_EXPECT=1`), which costs about
 7× more a move and takes the piece luck out of the target. From the phase-1 network λ = 0, 0.5 and 0.8 all reach
