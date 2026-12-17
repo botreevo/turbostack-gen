@@ -323,7 +323,7 @@ typedef struct {
 } Sample;
 #pragma pack(pop)
 
-static int searchK = 3, randomExtra = 1, onlyPlayed = 0, expectB = 0;  // AZ_EXPECT=1: bootstrap from the expectation over the next piece  // AZ_ONLYPLAYED=1: train on the played afterstate alone
+static int searchK = 3, randomExtra = 1, onlyPlayed = 0, expectB = 0;  // AZ_EXPECT=1: bootstrap from the expectation over the next piece  // AZ_ONLYPLAYED=1: train on the played afterstate alone (all candidates of an AZ_DEEP decision)
 static double lambda = 1.0, explore = 0.03, deepP = 0, shallowRank = 1;
 static inline uint64_t xs64(uint64_t *r) { *r ^= *r << 13; *r ^= *r >> 7; *r ^= *r << 17; return *r; }
 
@@ -451,7 +451,7 @@ static int selfPlay(uint32_t seed, Sample *out, int *score) {
     }
     const Decision *d = &path[t];
     if (d->b[0].finished) continue;  // no value to learn, and the group needs its anchor
-    for (int j = 0; j < (onlyPlayed ? 1 : d->n); j++) {
+    for (int j = 0; j < (onlyPlayed && !d->deep ? 1 : d->n); j++) {  // the search's candidates are kept
       const Board *x = &d->b[j];
       if (x->finished) continue;
       double final = j == 0 ? F : F + (d->q[j] - d->q[0]);

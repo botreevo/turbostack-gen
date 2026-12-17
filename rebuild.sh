@@ -7,6 +7,8 @@
 #   pieces (TD(0) with an expected backup), which takes the piece luck out of the target.
 #
 # About 40 + 40 single-core minutes (the evaluation games each 10th generation add about as much again).
+# With one thread (the default) a run is deterministic: the same commands reproduce every generation exactly. More
+# threads change the order positions are gathered and summed in, and so the run; runs differ by thousands of points.
 # The result is <dir>/latest.weights; play it with `ts play <dir>/latest.weights 1 1000 look=3`.
 set -e
 dir=$1 threads=${2:-1}

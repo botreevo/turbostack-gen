@@ -830,7 +830,7 @@ to 3,085 in half a core-hour. The rest came from making a generation cheaper:
 | greedy self-play, `AZ_LOOK=0` (new) | `look=1` isn't greedy: it averages over all 7 next pieces, ~200 network evaluations per placement |
 | 20 games a generation, not 200 | about 6× faster (greedy, 64-wide: ~4k against ~600 at 200 s) |
 | TD(λ = 0.95) | λ = 0.875 slower, λ = 1 much slower (614 against 3,942 at 200 s) |
-| loss on the played afterstate only, `AZ_RANK=0 AZ_LEVEL=1 AZ_ONLYPLAYED=1` (new) | ~1.5× faster early: 14,230 against 9,365 at 10 min |
+| loss on the played afterstate only, `AZ_RANK=0 AZ_LEVEL=1 AZ_ONLYPLAYED=1` (new) | 14,230 against 9,365 at 10 min, but within run-to-run spread (below) |
 
 The last row matters because the default loss weights the differences between candidates at 1 and their level at
 0.01. With search labels the differences are what the search learned; with greedy self-play they are the network's
@@ -848,6 +848,22 @@ weights:
 |---|---|---|---|---|---|---|
 | phase 1: greedy TD(0.95) | 7,564 | 14,230 | 16,282 | 19,818 | | |
 | phase 2: + expected backup, TD(0) | | | | | 22,631 | 22,761 (mean of last 1,000 games) |
+
+**These curves are one run each, and runs vary a lot.** On one thread a run is deterministic, but the same recipe
+with other self-play seeds (`AZ_SEED=41000000` … `44000000`) gives, at 10, 20, 30 and 40 minutes:
+
+| run | 10 | 20 | 30 | 40 |
+|---|---|---|---|---|
+| seed 40M (above) | 14,230 | 16,282 | 18,553 | 19,818 |
+| seed 41M | 6,391 | 9,746 | 9,944 | 11,403 |
+| seed 42M | 5,608 | 10,194 | 12,788 | 9,957 |
+| seed 43M | 9,099 | 11,877 | 14,435 | 14,475 |
+| seed 44M | 7,695 | 13,484 | 17,005 | 15,148 |
+
+The first run was lucky: a typical run reaches about 13k at 40 minutes, not 20k. The comparisons in the table of
+changes above are single runs too, so differences under about 2× in it may not be real; the big ones (greedy play,
+small generations, λ < 1) are well clear of this spread. `rebuild.sh` with 4 threads (another trajectory) reached
+11,563 at the end of phase 1 and 18,890 after phase 2.
 
 Phase 2 bootstraps each afterstate from its value averaged over the 7 next pieces (`AZ_EXPECT=1`), which costs about
 7× more a move and takes the piece luck out of the target. From the phase-1 network λ = 0, 0.5 and 0.8 all reach
