@@ -758,6 +758,30 @@ doesn't show that the change made training worse. Averaging the five fits' weigh
 fit, not like the best one: −333 ± 159 against dist5, and dist5 averaged with its best rival −145 ± 150. Averaging
 their values (`ens=`) did no better. dist5's score on seeds it wasn't chosen on (above) says its lead is real.
 
+### Where the tetrises go
+
+`TS_AUDIT=1` prints one line a move: seed, position, piece, stack height and holes before the move, lines so far, the
+number of placements, how many clear nothing, the most lines any clears, the lines cleared, holes after, how many
+placements add no hole, and the root values (head 0) of the move played, the best placement, and the best placement
+that adds no hole. `audit.py` buckets every non-tetris clear of the games that reach 130 lines. For `deep=4` with dist5
+on seeds 1–400 (366 such games, 30,710 on average, 24.1 tetrises), points lost against clearing the same lines as
+tetrises, a game:
+
+| Clears (first bucket that fits) | Lines | Points lost |
+|---|---|---|
+| from line 110 on | 4.9 | 1,203 |
+| forced (every placement clears) | 0 | 0 |
+| with holes in the stack | 18.7 | 4,700 |
+| stack 10–15 high, no holes | 9.8 | 2,395 |
+| stack under 10, no holes | 2.4 | 606 |
+
+The end of the game isn't wasteful (242 points a line from line 110 on, against 231 before), and the burns on a clean
+high stack don't follow droughts of I pieces (the next I is on average 7.0 pieces away, as by chance). About 11 moves a
+game make a hole without clearing a line; on seeds 1–200, 3.8 of those are forced and 3.7 had a placement with no new
+hole that the network valued less than 50 points lower. But steering away from holes is much worse: `holepen=P`, P
+points off a move for each hole it adds, costs `look=3` 1,134 ± 170 at P = 50 and 6,327 ± 255 at P = 400 on seeds
+1–1000, with fewer tetrises and more early endings. The holes the network makes are mostly worth making.
+
 The same fit with 32 channels reaches a held-out rank error of 0.0101, 7% lower again, but it doesn't play better:
 `deep=4` with it scores 29,977 ± 192 on seeds 1–400, −158 ± 224 against dist5, at 61 s a game instead of 35.
 So far the lower label error of the wider network hasn't turned into points.
