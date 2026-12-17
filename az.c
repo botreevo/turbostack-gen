@@ -323,7 +323,7 @@ typedef struct {
 } Sample;
 #pragma pack(pop)
 
-static int searchK = 3, randomExtra = 1;
+static int searchK = 3, randomExtra = 1, onlyPlayed = 0, expectB = 0;  // AZ_EXPECT=1: bootstrap from the expectation over the next piece  // AZ_ONLYPLAYED=1: train on the played afterstate alone
 static double lambda = 1.0, explore = 0.03, deepP = 0, shallowRank = 1;
 static inline uint64_t xs64(uint64_t *r) { *r ^= *r << 13; *r ^= *r >> 7; *r ^= *r << 17; return *r; }
 
@@ -378,6 +378,7 @@ typedef struct {
   float q[MAXK];  // the search's estimate of the final score
   int n, explored, deep;
   float best;     // the best candidate's q
+  float expect;   // AZ_EXPECT: the played afterstate's value averaged over the next piece (onePiece)
 } Decision;
 
 // One search decision, as ts's `choose` with look=searchK. With probability `explore` the runner-up is played instead.
@@ -410,6 +411,7 @@ static void decide(Board *cs, int n, Decision *d, uint64_t *rng) {
     played = second;
   }
   d->n = 0;
+  d->expect = !expectB ? 0 : cs[played].finished ? (float)cs[played].score : onePiece(&cs[played], NULL, NULL, NULL);
   d->b[d->n] = cs[played]; d->q[d->n++] = out[played];
   for (int t = 0; t < k; t++) if (top[t] != played) { d->b[d->n] = cs[top[t]]; d->q[d->n++] = out[top[t]]; }
   for (int r = 0; r < randomExtra && n > k; r++) {
@@ -444,12 +446,12 @@ static int selfPlay(uint32_t seed, Sample *out, int *score) {
   int m = 0;
   for (int t = T - 1; t >= 0; t--) {
     if (t < T - 1) {
-      double B = path[t + 1].best;
+      double B = expectB ? path[t].expect : path[t + 1].best;  // what afterstate t is worth a piece on
       F = path[t + 1].explored ? B : lambda * F + (1 - lambda) * B;
     }
     const Decision *d = &path[t];
     if (d->b[0].finished) continue;  // no value to learn, and the group needs its anchor
-    for (int j = 0; j < d->n; j++) {
+    for (int j = 0; j < (onlyPlayed ? 1 : d->n); j++) {
       const Board *x = &d->b[j];
       if (x->finished) continue;
       double final = j == 0 ? F : F + (d->q[j] - d->q[0]);
@@ -722,7 +724,7 @@ static int run(int generations) {
   double epochs = envDouble("AZ_EPOCHS", 2);
   uint32_t seedBase = (uint32_t)envInt("AZ_SEED", 10000000);  // self-play game g of generation gen: seedBase + gen*100000 + g
   searchK = envInt("AZ_LOOK", 3); lambda = envDouble("AZ_LAMBDA", .95); explore = envDouble("AZ_EXPLORE", .03);
-  randomExtra = envInt("AZ_RANDOM", 1); deepP = envDouble("AZ_DEEP", 0); teachK2 = envInt("AZ_K2", 2);
+  randomExtra = envInt("AZ_RANDOM", 1); onlyPlayed = envInt("AZ_ONLYPLAYED", 0); expectB = envInt("AZ_EXPECT", 0); deepP = envDouble("AZ_DEEP", 0); teachK2 = envInt("AZ_K2", 2);
   if (getenv("AZ_DANGER") && (sscanf(getenv("AZ_DANGER"), "%d,%d,%d", &teachDangerH, &teachDangerP, &deep) != 3 || teachDangerP < 1)) {
     fprintf(stderr, "AZ_DANGER=H,P,K\n"); return 1;
   } shallowRank = envDouble("AZ_SHALLOW", 1);
