@@ -815,7 +815,7 @@ scores −50 ± 143 against dist5 alone, and with dist3 added −168 ± 153.
 
 Every network above descends from v10 or from games it labelled. This section starts from random weights
 (`randinit.py`: He-normal kernels, the output kernel scaled down 100×, zero biases; only v10's shapes are read) and
-uses nothing else. `rebuild.sh <dir>` reproduces the best recipe so far. Compute is counted as single-core seconds of
+uses nothing else. `rebuild.sh <dir>` runs the best recipe so far. Compute is counted as single-core seconds of
 self-play and training, excluding the evaluation games (`az run` prints both).
 
 ### What made it cheap
@@ -875,3 +875,25 @@ tetrises a game). dist5 scores 29,650 ± 122 there with 23.1 tetrises; four more
 is about the whole gap. Played greedily, dist5 scores 27,037 ± 360 (200 games) against 22,761, so the gap is in the
 values, not the search. Every TD variant tried tops out at 21–23k greedy; 8 generations of `deep=4`-labelled
 self-play from the phase-1 network (about 15 core-minutes a generation) didn't move greedy play (21,223 ± 397).
+
+### Training longer
+
+Phase 2 kept improving, slowly. Continuing it on 4 threads (about 8.4 single-core seconds a generation, about 2.2
+wall seconds), `look=3` on seeds 1–1000, paired by seed against dist5:
+
+| generation | core-hours from random weights | greedy (last 1,000 games) | `look=3`, seeds 1–1000 | against dist5 | tetrises |
+|---|---|---|---|---|---|
+| 3,030 | 1.3 | 22,761 | 25,672 ± 105 | | 19.5 |
+| 6,080 | 8 | 25,160 | 27,472 (1–400) | −1,979 ± 219 (1–400) | 21.3 |
+| 8,800 | 15 | 27,015 | 29,138 ± 129 | −512 ± 159 | 22.6 |
+| 11,900 | 22 | 27,043 | 29,436 ± 123 | −215 ± 148 | 22.9 |
+
+At 11,900 generations the from-scratch network is level with dist5 within the noise, with no imported games or
+labels, in about a third of the compute dist5's `deep=4` labels took (and dist5 also needed v10 to start from).
+Greedy play has flattened at about 27k; `look=3` still gained 298 ± 154 over the last 3,100 generations. The extra
+score is the tetrises: 19.5 a game at 3,030 generations, 22.9 at 11,900.
+
+These generations ran on 4 threads, so they are one trajectory that `rebuild.sh` won't reproduce exactly, and phase
+2's run-to-run spread is unmeasured. Sparse `deep=4` labels didn't speed it up: from generation 3,030, labelling 2%
+or 5% of decisions with `deep=4` (and giving only those the candidate-difference loss) gained +437 ± 229 and
++340 ± 197 at `look=3` over 40 core-minutes, against +520 ± 245 for the same 40 minutes without them.
