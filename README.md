@@ -810,3 +810,52 @@ so the cost a position grows with the count. An ensemble of a network with itsel
 alone. Averaging dist5 with weaker networks doesn't help: `look=3` on seeds 1–1000 with dist5 and dist4z
 scores −50 ± 143 against dist5 alone, and with dist3 added −168 ± 153.
 
+
+## From scratch
+
+Every network above descends from v10 or from games it labelled. This section starts from random weights
+(`randinit.py`: He-normal kernels, the output kernel scaled down 100×, zero biases; only v10's shapes are read) and
+uses nothing else. `rebuild.sh <dir>` reproduces the best recipe so far. Compute is counted as single-core seconds of
+self-play and training, excluding the evaluation games (`az run` prints both).
+
+### What made it cheap
+
+The first attempt was AlphaZero-shaped: 200 `look=3` self-play games a generation, every position labelled by
+`deep=4`, Adam at 1e-4 on the last 4 generations. After 5 core-hours it scored 1,814 (200 games, `look=3`).
+lr 1e-3 got to 6,573 in the same compute, and dropping the `deep=4` labels (training on the search's own values)
+to 3,085 in half a core-hour. The rest came from making a generation cheaper:
+
+| change | effect, at equal compute |
+|---|---|
+| greedy self-play, `AZ_LOOK=0` (new) | `look=1` isn't greedy: it averages over all 7 next pieces, ~200 network evaluations per placement |
+| 20 games a generation, not 200 | about 6× faster (greedy, 64-wide: ~4k against ~600 at 200 s) |
+| TD(λ = 0.95) | λ = 0.875 slower, λ = 1 much slower (614 against 3,942 at 200 s) |
+| loss on the played afterstate only, `AZ_RANK=0 AZ_LEVEL=1 AZ_ONLYPLAYED=1` (new) | ~1.5× faster early: 14,230 against 9,365 at 10 min |
+
+The last row matters because the default loss weights the differences between candidates at 1 and their level at
+0.01. With search labels the differences are what the search learned; with greedy self-play they are the network's
+own values from when the move was played, so they only hold the network to its old move choices.
+Things that didn't help: 8 epochs a generation (same progress per generation, 4× the cost), 5 games a generation
+(fast, then unstable), a 16-wide dense layer (level with 64 early, plateaus near 12.5k), a 32-generation buffer,
+lr 1e-4 or 3e-4 late, no exploration.
+
+### The curve
+
+Greedy play on 100 games every 10th generation (seeds 100001+), against single-core training minutes from random
+weights:
+
+| minutes | 5 | 10 | 20 | 40 | 60 | 80 |
+|---|---|---|---|---|---|---|
+| phase 1: greedy TD(0.95) | 7,564 | 14,230 | 16,282 | 19,818 | | |
+| phase 2: + expected backup, TD(0) | | | | | 22,064 | 22,761 (mean of last 1,000 games) |
+
+Phase 2 bootstraps each afterstate from its value averaged over the 7 next pieces (`AZ_EXPECT=1`), which costs about
+7× more a move and takes the piece luck out of the target. From the phase-1 network λ = 0, 0.5 and 0.8 all reach
+22–23k; λ = 0 is the best by a little. From random weights λ ≤ 0.5 never gets going (every game scores 1), and
+λ = 0.8 is slower than phase 1 (12,310 at 40 min).
+
+With `look=3` on seeds 1–1000 the 80-minute network scores **25,672 ± 105** (15 games end before 100 lines, 19.5
+tetrises a game). dist5 scores 29,650 ± 122 there with 23.1 tetrises; four more tetrises instead of 16 single clears
+is about the whole gap. Played greedily, dist5 scores 27,037 ± 360 (200 games) against 22,761, so the gap is in the
+values, not the search. Every TD variant tried tops out at 21–23k greedy; 8 generations of `deep=4`-labelled
+self-play from the phase-1 network (about 15 core-minutes a generation) didn't move greedy play (21,223 ± 397).
