@@ -890,7 +890,8 @@ wall seconds), `look=3` on seeds 1–1000, paired by seed against dist5:
 
 At 11,900 generations the from-scratch network is level with dist5 within the noise, with no imported games or
 labels, in about a third of the compute dist5's `deep=4` labels took (and dist5 also needed v10 to start from).
-Greedy play has flattened at about 27k; `look=3` still gained 298 ± 154 over the last 3,100 generations. The extra
+With `deep=4` it scores **30,021 ± 177** on seeds 1–400 (23.4 tetrises), against 30,136 for dist5 there
+(−115 ± 228). Greedy play has flattened at about 27k; `look=3` still gained 298 ± 154 over the last 3,100 generations. The extra
 score is the tetrises: 19.5 a game at 3,030 generations, 22.9 at 11,900.
 
 These generations ran on 4 threads, so they are one trajectory that `rebuild.sh` won't reproduce exactly, and phase
