@@ -718,7 +718,7 @@ static int run(int generations) {
   grads = calloc(nThreads, sizeof(Grad));
   for (int t = 0; t < nThreads; t++) grads[t].g = aligned_alloc(64, sizeof(float) * nParams);
 
-  int games = envInt("AZ_GAMES", 400), keep = envInt("AZ_KEEP", 4), evalN = envInt("AZ_EVAL", 200);
+  int games = envInt("AZ_GAMES", 400), keep = envInt("AZ_KEEP", 4), evalN = envInt("AZ_EVAL", 200), evalEvery = envInt("AZ_EVALEVERY", 1);
   double epochs = envDouble("AZ_EPOCHS", 2);
   uint32_t seedBase = (uint32_t)envInt("AZ_SEED", 10000000);  // self-play game g of generation gen: seedBase + gen*100000 + g
   searchK = envInt("AZ_LOOK", 3); lambda = envDouble("AZ_LAMBDA", .95); explore = envDouble("AZ_EXPLORE", .03);
@@ -784,9 +784,10 @@ static int run(int generations) {
     // 4. evaluate on fixed held-out seeds and save (the last column is the time without this evaluation)
     double tTrain = now() - t0;
     double es = 0, es2 = 0;
+    int evalNow = (gen + 1) % evalEvery == 0 ? evalN : 0;  // AZ_EVALEVERY: evaluate only every k-th generation
 #pragma omp parallel for schedule(dynamic) reduction(+ : es, es2)
-    for (int i = 0; i < evalN; i++) { double s = evalGame(100001 + i); es += s; es2 += s * s; }
-    double em = es / evalN, ese = sqrt(fmax(0, es2 / evalN - em * em) / evalN);
+    for (int i = 0; i < evalNow; i++) { double s = evalGame(100001 + i); es += s; es2 += s * s; }
+    double em = evalNow ? es / evalN : NAN, ese = evalNow ? sqrt(fmax(0, es2 / evalN - em * em) / evalN) : NAN;
     snprintf(name, sizeof name, "gen-%04d.weights", gen + 1);
     pathIn(p, sizeof p, name); saveWeights(tmpl, p);
     pathIn(p, sizeof p, "latest.weights"); saveWeights(tmpl, p);
