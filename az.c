@@ -386,11 +386,12 @@ static void decide(Board *cs, int n, Decision *d, uint64_t *rng) {
   float v[MAXC], out[MAXC] = {0};
   int top[MAXC];
   for (int i = 0; i < n; i++) v[i] = finalScore(&cs[i], 0);
-  int k = topk(v, n, searchK, top);
+  // look 0 is greedy: candidates are valued by the network alone, with no lookahead (two kept, for exploration)
+  int k = topk(v, n, searchK ? searchK : 2, top);
   for (int i = 0; i < n; i++) out[i] = -1.0e30f;
   for (int t = 0; t < k; t++) {
     Board *c = &cs[top[t]];
-    out[top[t]] = c->finished ? (float)c->score : onePiece(c, NULL, NULL, NULL);
+    out[top[t]] = c->finished ? (float)c->score : searchK ? onePiece(c, NULL, NULL, NULL) : v[top[t]];
   }
   // On a fraction of decisions, value the same candidates two pieces deep (ts's deep=2), and play by that.
   d->deep = deepP > 0 && (double)(xs64(rng) >> 11) / 9007199254740992.0 < deepP;
@@ -415,7 +416,7 @@ static void decide(Board *cs, int n, Decision *d, uint64_t *rng) {
     int i = (int)(xs64(rng) % (uint64_t)n);
     if (out[i] > -1.0e29f || d->n >= MAXK) continue;  // in the shortlist already
     Board *c = &cs[i];
-    out[i] = c->finished ? (float)c->score : d->deep ? teacherValue(c, seqs) : onePiece(c, NULL, NULL, NULL);
+    out[i] = c->finished ? (float)c->score : d->deep ? teacherValue(c, seqs) : searchK ? onePiece(c, NULL, NULL, NULL) : v[i];
     d->b[d->n] = *c; d->q[d->n++] = out[i];
   }
 }
@@ -463,7 +464,7 @@ static int selfPlay(uint32_t seed, Sample *out, int *score) {
   return m;
 }
 
-// The evaluation player: exactly `ts play` with look=searchK.
+// The evaluation player: exactly `ts play` with look=searchK (look 0: greedy on the network's value).
 static int evalGame(uint32_t seed) {
   Board b; memset(&b, 0, sizeof b); b.linesMax = 130;
   Pieces pc = {seed};
@@ -474,9 +475,10 @@ static int evalGame(uint32_t seed) {
     if (n == 0) break;
     float v[MAXC], out[MAXC]; int top[MAXC];
     for (int i = 0; i < n; i++) v[i] = finalScore(&cs[i], 0);
-    int k = topk(v, n, searchK, top);
+    int k = topk(v, n, searchK ? searchK : 1, top);
     for (int i = 0; i < n; i++) out[i] = -1.0e30f;
-    for (int t = 0; t < k; t++) out[top[t]] = cs[top[t]].finished ? (float)cs[top[t]].score : onePiece(&cs[top[t]], NULL, NULL, NULL);
+    for (int t = 0; t < k; t++)
+      out[top[t]] = cs[top[t]].finished ? (float)cs[top[t]].score : searchK ? onePiece(&cs[top[t]], NULL, NULL, NULL) : v[top[t]];
     b = cs[argmaxf(out, n)];
   }
   return b.score;
@@ -704,7 +706,6 @@ static void loadAdam(void) {
 static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec * 1e-9; }
 
 static int run(int generations) {
-  if (HID != 64) { fprintf(stderr, "run needs HID 64: ts plays only V10's shape\n"); return 1; }
   int gen = readInt("gen");
   char p[1024], tmpl[1024];
   pathIn(tmpl, sizeof tmpl, "init.weights");

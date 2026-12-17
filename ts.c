@@ -30,6 +30,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef HID
+#define HID 64  // dense width; the network file must match
+#endif
 
 // ---------------- board ----------------
 static const int GRIDS[28] = {
@@ -271,19 +274,19 @@ static void valueNet(const Board *b, float out[2]) {
   joined[592] = (float)l / 130.0f;
   joined[593] = (float)(l < 10 ? l : 10) / 10.0f;
   joined[594] = l <= 4 ? 1.0f : 0.0f;
-  float h1[64], h2[64];
+  float h1[HID], h2[HID];
   const float *k6 = V[6].data, *b6 = V[7].data;
-  for (int o = 0; o < 64; o++) h1[o] = 0;
-  for (int i = 0; i < 595; i++) { float v = joined[i]; const float *w = k6 + i * 64; for (int o = 0; o < 64; o++) h1[o] += v * w[o]; }
-  for (int o = 0; o < 64; o++) h1[o] = lrelu(h1[o] + b6[o]);
+  for (int o = 0; o < HID; o++) h1[o] = 0;
+  for (int i = 0; i < 595; i++) { float v = joined[i]; const float *w = k6 + i * HID; for (int o = 0; o < HID; o++) h1[o] += v * w[o]; }
+  for (int o = 0; o < HID; o++) h1[o] = lrelu(h1[o] + b6[o]);
   const float *k8 = V[8].data, *b8 = V[9].data;
-  for (int o = 0; o < 64; o++) h2[o] = 0;
-  for (int i = 0; i < 64; i++) { float v = h1[i]; const float *w = k8 + i * 64; for (int o = 0; o < 64; o++) h2[o] += v * w[o]; }
-  for (int o = 0; o < 64; o++) h2[o] = lrelu(h2[o] + b8[o]) + h1[o];
+  for (int o = 0; o < HID; o++) h2[o] = 0;
+  for (int i = 0; i < HID; i++) { float v = h1[i]; const float *w = k8 + i * HID; for (int o = 0; o < HID; o++) h2[o] += v * w[o]; }
+  for (int o = 0; o < HID; o++) h2[o] = lrelu(h2[o] + b8[o]) + h1[o];
   const float *k10 = V[10].data, *b10 = V[11].data;
   for (int hd = 0; hd < 2; hd++) {
     float s = 0;
-    for (int i = 0; i < 64; i++) s += h2[i] * k10[i * 2 + hd];
+    for (int i = 0; i < HID; i++) s += h2[i] * k10[i * 2 + hd];
     s += b10[hd];
     out[hd] = (float)((double)s * 1000.0);
   }
@@ -387,27 +390,27 @@ static void valueNetOne(Net *n, const Board *b, float out[2]) {
   joined[592] = (float)l / 130.0f;
   joined[593] = (float)(l < 10 ? l : 10) / 10.0f;
   joined[594] = l <= 4 ? 1.0f : 0.0f;
-  // dense1: 595 -> 64, two interleaved partial sums
-  vec hh[2][64 / VW];
-  for (int q = 0; q < 64 / VW; q++) { hh[0][q] = (vec){0}; hh[1][q] = (vec){0}; }
+  // dense1: 595 -> HID, two interleaved partial sums
+  vec hh[2][HID / VW];
+  for (int q = 0; q < HID / VW; q++) { hh[0][q] = (vec){0}; hh[1][q] = (vec){0}; }
   for (int i = 0; i < 595; i++) {
     vec v = splat(joined[i]);
-    const float *w = V[6].data + i * 64;
-    for (int q = 0; q < 64 / VW; q++) hh[i & 1][q] += v * ld(w + q * VW);
+    const float *w = V[6].data + i * HID;
+    for (int q = 0; q < HID / VW; q++) hh[i & 1][q] += v * ld(w + q * VW);
   }
-  float h1[64], h2[64];
-  for (int q = 0; q < 64 / VW; q++) st(h1 + q * VW, vlrelu(hh[0][q] + hh[1][q] + ld(V[7].data + q * VW)));
-  vec g[64 / VW];
-  for (int q = 0; q < 64 / VW; q++) g[q] = (vec){0};
-  for (int i = 0; i < 64; i++) {
+  float h1[HID], h2[HID];
+  for (int q = 0; q < HID / VW; q++) st(h1 + q * VW, vlrelu(hh[0][q] + hh[1][q] + ld(V[7].data + q * VW)));
+  vec g[HID / VW];
+  for (int q = 0; q < HID / VW; q++) g[q] = (vec){0};
+  for (int i = 0; i < HID; i++) {
     vec v = splat(h1[i]);
-    const float *w = V[8].data + i * 64;
-    for (int q = 0; q < 64 / VW; q++) g[q] += v * ld(w + q * VW);
+    const float *w = V[8].data + i * HID;
+    for (int q = 0; q < HID / VW; q++) g[q] += v * ld(w + q * VW);
   }
-  for (int q = 0; q < 64 / VW; q++) st(h2 + q * VW, vlrelu(g[q] + ld(V[9].data + q * VW)) + ld(h1 + q * VW));
+  for (int q = 0; q < HID / VW; q++) st(h2 + q * VW, vlrelu(g[q] + ld(V[9].data + q * VW)) + ld(h1 + q * VW));
   for (int hd = 0; hd < 2; hd++) {
     float s = 0;
-    for (int i = 0; i < 64; i++) s += h2[i] * V[10].data[i * 2 + hd];
+    for (int i = 0; i < HID; i++) s += h2[i] * V[10].data[i * 2 + hd];
     s += V[11].data[hd];
     out[hd] = (float)((double)s * 1000.0);
   }
