@@ -894,7 +894,9 @@ With `deep=4` it scores **30,021 ± 177** on seeds 1–400 (23.4 tetrises), agai
 (−115 ± 228). Greedy play has flattened at about 27k; `look=3` still gained 298 ± 154 over the last 3,100 generations. The extra
 score is the tetrises: 19.5 a game at 3,030 generations, 22.9 at 11,900.
 
-These generations ran on 4 threads, so they are one trajectory that `rebuild.sh` won't reproduce exactly, and phase
-2's run-to-run spread is unmeasured. Sparse `deep=4` labels didn't speed it up: from generation 3,030, labelling 2%
+These generations ran on 4 threads, so `rebuild.sh` won't retrace them exactly. A second run of `rebuild.sh` from
+random weights, on 4 threads throughout, scored 29,491 ± 132 at `look=3` on seeds 1–1000 (23.0 tetrises): +56 ± 156
+against the first run and −159 ± 150 against dist5, paired by seed. Its greedy play was 23.2k at generation 3,000,
+26.5k at 7,600 and 27.0k at 10,700, close to the first run throughout, so phase 2 seems to wash out phase 1's spread. Sparse `deep=4` labels didn't speed it up: from generation 3,030, labelling 2%
 or 5% of decisions with `deep=4` (and giving only those the candidate-difference loss) gained +437 ± 229 and
 +340 ± 197 at `look=3` over 40 core-minutes, against +520 ± 245 for the same 40 minutes without them.
