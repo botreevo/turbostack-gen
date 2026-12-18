@@ -323,6 +323,11 @@ typedef struct {
 } Sample;
 #pragma pack(pop)
 
+// AZ_LEAF=F: per decision, F boards (on average) from inside a look=3 search of it get a one-piece expected-backup
+// target and are trained on too: a shortlist root (top 3 by head 0), a random next piece, and (AZ_LEAFMODE) 0 a
+// uniformly random placement of it, 1 its best placement by head 1, 2 the shortlist root itself.
+static double leafF = 0; static int leafMode = 0;
+enum { MAXL = 4 };
 static int searchK = 3, randomExtra = 1, onlyPlayed = 0, expectB = 0;  // AZ_EXPECT=1: bootstrap from the expectation over the next piece  // AZ_ONLYPLAYED=1: train on the played afterstate alone (all candidates of an AZ_DEEP decision)
 static double lambda = 1.0, explore = 0.03, deepP = 0, shallowRank = 1;
 static inline uint64_t xs64(uint64_t *r) { *r ^= *r << 13; *r ^= *r >> 7; *r ^= *r << 17; return *r; }
@@ -379,6 +384,7 @@ typedef struct {
   int n, explored, deep;
   float best;     // the best candidate's q
   float expect;   // AZ_EXPECT: the played afterstate's value averaged over the next piece (onePiece)
+  Board lb[MAXL]; float lq[MAXL]; int nl;  // AZ_LEAF: searched boards and their targets
 } Decision;
 
 // One search decision, as ts's `choose` with look=searchK. With probability `explore` the runner-up is played instead.
@@ -414,6 +420,28 @@ static void decide(Board *cs, int n, Decision *d, uint64_t *rng) {
   d->expect = !expectB ? 0 : cs[played].finished ? (float)cs[played].score : onePiece(&cs[played], NULL, NULL, NULL);
   d->b[d->n] = cs[played]; d->q[d->n++] = out[played];
   for (int t = 0; t < k; t++) if (top[t] != played) { d->b[d->n] = cs[top[t]]; d->q[d->n++] = out[top[t]]; }
+  d->nl = 0;
+  if (leafF > 0) {
+    int top3[MAXC], k3 = topk(v, n, 3, top3);
+    int want = (int)leafF;
+    if ((double)(xs64(rng) >> 11) / 9007199254740992.0 < leafF - want) want++;
+    Board ls[MAXC];
+    for (int i = 0; i < want && d->nl < MAXL; i++) {
+      Board *root = &cs[top3[xs64(rng) % (uint64_t)k3]];
+      Board L;
+      if (leafMode == 2 || root->finished) L = *root;
+      else {
+        int m = choices(root, (int)(xs64(rng) % 7), ls);
+        if (m == 0) continue;
+        int j = 0;
+        if (leafMode == 0) j = (int)(xs64(rng) % (uint64_t)m);
+        else { float bv = -1.0e30f; for (int q = 0; q < m; q++) { float x = ls[q].finished ? (float)ls[q].score : finalScore(&ls[q], 1); if (x > bv) { bv = x; j = q; } } }
+        L = ls[j];
+      }
+      if (L.finished) continue;
+      d->lb[d->nl] = L; d->lq[d->nl++] = onePiece(&L, NULL, NULL, NULL);
+    }
+  }
   for (int r = 0; r < randomExtra && n > k; r++) {
     int i = (int)(xs64(rng) % (uint64_t)n);
     if (out[i] > -1.0e29f || d->n >= MAXK) continue;  // in the shortlist already
@@ -450,6 +478,13 @@ static int selfPlay(uint32_t seed, Sample *out, int *score) {
       F = path[t + 1].explored ? B : lambda * F + (1 - lambda) * B;
     }
     const Decision *d = &path[t];
+    for (int i = 0; i < d->nl && i < MAXK - d->n; i++) {  // each its own group
+      Sample *s = &out[m++];
+      memcpy(s->rows, d->lb[i].rows, 40);
+      s->left = (uint8_t)linesRemaining(&d->lb[i]);
+      s->flags = 0;
+      s->target = (float)((d->lq[i] - d->lb[i].score) / 1000.0);
+    }
     if (d->b[0].finished) continue;  // no value to learn, and the group needs its anchor
     for (int j = 0; j < (onlyPlayed && !d->deep ? 1 : d->n); j++) {  // the search's candidates are kept
       const Board *x = &d->b[j];
@@ -724,7 +759,7 @@ static int run(int generations) {
   double epochs = envDouble("AZ_EPOCHS", 2);
   uint32_t seedBase = (uint32_t)envInt("AZ_SEED", 10000000);  // self-play game g of generation gen: seedBase + gen*100000 + g
   searchK = envInt("AZ_LOOK", 3); lambda = envDouble("AZ_LAMBDA", .95); explore = envDouble("AZ_EXPLORE", .03);
-  randomExtra = envInt("AZ_RANDOM", 1); onlyPlayed = envInt("AZ_ONLYPLAYED", 0); expectB = envInt("AZ_EXPECT", 0); deepP = envDouble("AZ_DEEP", 0); teachK2 = envInt("AZ_K2", 2);
+  randomExtra = envInt("AZ_RANDOM", 1); onlyPlayed = envInt("AZ_ONLYPLAYED", 0); expectB = envInt("AZ_EXPECT", 0); leafF = envDouble("AZ_LEAF", 0); leafMode = envInt("AZ_LEAFMODE", 0); deepP = envDouble("AZ_DEEP", 0); teachK2 = envInt("AZ_K2", 2);
   if (getenv("AZ_DANGER") && (sscanf(getenv("AZ_DANGER"), "%d,%d,%d", &teachDangerH, &teachDangerP, &deep) != 3 || teachDangerP < 1)) {
     fprintf(stderr, "AZ_DANGER=H,P,K\n"); return 1;
   } shallowRank = envDouble("AZ_SHALLOW", 1);
@@ -732,8 +767,8 @@ static int run(int generations) {
                              teachD < 2 || teachD > 64)) { fprintf(stderr, "AZ_TEACH=N,D: N a multiple of 49, D in 2..64\n"); return 1; }
   lr = envDouble("AZ_LR", 1e-4); batchSize = envInt("AZ_BATCH", 128);
   wRank = envDouble("AZ_RANK", 1); wLevel = envDouble("AZ_LEVEL", .01);
-  printf("# az: games %d keep %d epochs %g look %d lambda %g explore %g random %d deep %g teach %d,%d shallow %g rank %g level %g lr %g batch %d groups eval %d threads %d\n",
-         games, keep, epochs, searchK, lambda, explore, randomExtra, deepP, teachN, teachD, shallowRank, wRank, wLevel, lr, batchSize, evalN, nThreads);
+  printf("# az: games %d keep %d epochs %g look %d lambda %g explore %g random %d deep %g teach %d,%d shallow %g rank %g level %g lr %g batch %d groups eval %d threads %d leaf %g,%d\n",
+         games, keep, epochs, searchK, lambda, explore, randomExtra, deepP, teachN, teachD, shallowRank, wRank, wLevel, lr, batchSize, evalN, nThreads, leafF, leafMode);
   printf("# gen selfplay-mean samples buffer | fresh, before training: rank-mse level-mse | while training: rank-mse level-mse | eval-mean(seeds 100001+) eval-se seconds\n");
   fflush(stdout);
 
